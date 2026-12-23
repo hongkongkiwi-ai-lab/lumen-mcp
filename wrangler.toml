@@ -1,0 +1,20 @@
+name = "lumen-mcp"
+main = "build/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+preview_urls = false
+
+[build]
+command = "worker-build --release"
+
+[vars]
+LUMEN_URL = "https://lumen.coachmax.workers.dev"
+
+# Secrets (set via wrangler secret put / cf-deployments):
+#   LUMEN_RECOVERY_KEY       (recommended for Workers; fast <1ms unlock)
+#   LUMEN_PASSPHRASE         (optional alternative; PBKDF2 600k iterations)
+#   MCP_API_KEY              (optional Bearer token protecting /mcp)
+#   CF_ACCESS_CLIENT_ID      (optional Cloudflare Access service token id)
+#   CF_ACCESS_CLIENT_SECRET  (optional Cloudflare Access service token secret)
+#   CF_ACCESS_JWT            (optional cf-access-jwt-assertion header)
+#   CF_AUTHORIZATION         (optional CF_Authorization cookie value)
