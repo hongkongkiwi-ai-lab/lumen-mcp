@@ -1,6 +1,12 @@
-# lumen-mcp
+![Notes / MCP · Encrypted notes](.github/readme.svg)
 
-Pure Rust **stdio-only** Model Context Protocol (MCP) server for Lumen supporting two backends:
+# Lumen MCP
+
+**Search and edit encrypted notes or a GitHub-backed Markdown vault through one Rust MCP server.**
+
+[Build](#build) · [Choose a backend](#backend-selection---backend--lumen_backend) · [Client setup](#example-mcp-client-configuration) · [Tools](#tools--resources)
+
+The server runs over stdio. Set `--backend e2ee` for an encrypted Lumen account or `--backend uselumen` for a GitHub vault. Choose explicitly when both sets of credentials are available.
 
 1. **E2EE backend (`e2ee`)**: Client-side end-to-end encrypted Lumen Notes server (`AES-256-GCM` + `PBKDF2-HMAC-SHA256` + `AAD`, matching Lumen's `e1` format). All encryption and decryption happens locally inside `lumen-mcp`.
 2. **uselumen.com GitHub vault backend (`uselumen`, alias `github`)**: Direct GitHub-backed Markdown note vault for [uselumen.com](https://uselumen.com), with atomic Git commits, frontmatter/task/wikilink/template helpers, and an in-memory vault cache.
