@@ -142,23 +142,22 @@ impl LumenClient {
     }
 
     pub async fn ensure_keys(&mut self) -> Result<&MasterKeys, String> {
-        if self.keys.is_some() {
-            return Ok(self.keys.as_ref().unwrap());
+        if self.keys.is_none() {
+            let val = self.request_json("GET", "/api/keyring", None).await?;
+            let env: KeyringEnvelope = serde_json::from_value(val)
+                .map_err(|e| format!("Invalid keyring response: {e}"))?;
+            let stored = env.keyring.ok_or_else(|| {
+                "Lumen server has no E2EE keyring initialized yet.".to_string()
+            })?;
+            let _ = stored.id;
+            let master = MasterKeys::from_keyring(
+                &stored.data,
+                self.config.recovery_key.as_deref(),
+                self.config.passphrase.as_deref(),
+            )?;
+            self.keys = Some(master);
         }
-        let val = self.request_json("GET", "/api/keyring", None).await?;
-        let env: KeyringEnvelope =
-            serde_json::from_value(val).map_err(|e| format!("Invalid keyring response: {e}"))?;
-        let stored = env.keyring.ok_or_else(|| {
-            "Lumen server has no E2EE keyring initialized yet.".to_string()
-        })?;
-        let _ = stored.id;
-        let master = MasterKeys::from_keyring(
-            &stored.data,
-            self.config.recovery_key.as_deref(),
-            self.config.passphrase.as_deref(),
-        )?;
-        self.keys = Some(master);
-        Ok(self.keys.as_ref().unwrap())
+        Ok(self.keys.as_ref().expect("keys initialized"))
     }
 
     pub async fn get_stats(&mut self) -> Result<Value, String> {
@@ -272,6 +271,7 @@ impl LumenClient {
         Ok(open_note_meta(&keys, &raw))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_note_patch(
         &mut self,
         id: &str,

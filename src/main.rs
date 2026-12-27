@@ -19,61 +19,65 @@ use tracing_subscriber::EnvFilter;
 )]
 struct Cli {
     /// Backend mode: auto (default), e2ee, or uselumen (alias: github)
-    #[arg(long, env = "LUMEN_BACKEND", value_enum, default_value_t = BackendChoice::Auto)]
+    #[arg(long, global = true, env = "LUMEN_BACKEND", value_enum, default_value_t = BackendChoice::Auto)]
     backend: BackendChoice,
 
     /// Lumen server/app URL (e2ee default: https://lumen.coachmax.workers.dev; uselumen: optional deep-link base URL)
-    #[arg(long, env = "LUMEN_URL")]
+    #[arg(long, global = true, env = "LUMEN_URL")]
     lumen_url: Option<String>,
 
-    /// Explicit upstream proxy URL applied to outbound HTTP requests (in addition to HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY)
-    #[arg(long, env = "UPSTREAM_PROXY_URL")]
-    upstream_proxy_url: Option<String>,
+    /// Outbound proxy URL (http/https/socks4/socks4a/socks5/socks5h); overrides all proxy env vars
+    #[arg(long, alias = "upstream-proxy-url", global = true, value_name = "URL")]
+    proxy: Option<String>,
+
+    /// Comma-separated host/CIDR list bypassing proxy; overrides NO_PROXY/no_proxy env vars
+    #[arg(long, global = true, value_name = "LIST")]
+    no_proxy: Option<String>,
 
     // --- E2EE backend options ---
     /// 52-char Crockford base32 recovery key (E2EE backend)
-    #[arg(long, env = "LUMEN_RECOVERY_KEY")]
+    #[arg(long, global = true, env = "LUMEN_RECOVERY_KEY")]
     recovery_key: Option<String>,
 
     /// Vault passphrase (E2EE backend)
-    #[arg(long, env = "LUMEN_PASSPHRASE")]
+    #[arg(long, global = true, env = "LUMEN_PASSPHRASE")]
     passphrase: Option<String>,
 
     /// Cloudflare Access service token client ID (E2EE backend)
-    #[arg(long, env = "CF_ACCESS_CLIENT_ID")]
+    #[arg(long, global = true, env = "CF_ACCESS_CLIENT_ID")]
     cf_access_client_id: Option<String>,
 
     /// Cloudflare Access service token client secret (E2EE backend)
-    #[arg(long, env = "CF_ACCESS_CLIENT_SECRET")]
+    #[arg(long, global = true, env = "CF_ACCESS_CLIENT_SECRET")]
     cf_access_client_secret: Option<String>,
 
     /// Cloudflare Access JWT assertion (E2EE backend)
-    #[arg(long, env = "CF_ACCESS_JWT")]
+    #[arg(long, global = true, env = "CF_ACCESS_JWT")]
     cf_access_jwt: Option<String>,
 
     /// Cloudflare Access CF_Authorization cookie value (E2EE backend)
-    #[arg(long, env = "CF_AUTHORIZATION")]
+    #[arg(long, global = true, env = "CF_AUTHORIZATION")]
     cf_authorization: Option<String>,
 
     // --- uselumen.com GitHub vault backend options ---
     /// GitHub Personal Access Token or installation token with repo contents read/write (uselumen backend)
-    #[arg(long, env = "GITHUB_TOKEN")]
+    #[arg(long, global = true, env = "GITHUB_TOKEN")]
     github_token: Option<String>,
 
     /// GitHub repository in "owner/repo" format (uselumen backend)
-    #[arg(long, env = "GITHUB_REPO")]
+    #[arg(long, global = true, env = "GITHUB_REPO")]
     github_repo: Option<String>,
 
     /// Git branch containing the Lumen vault (uselumen backend)
-    #[arg(long, env = "GITHUB_BRANCH", default_value = "main")]
+    #[arg(long, global = true, env = "GITHUB_BRANCH", default_value = "main")]
     github_branch: String,
 
     /// Optional subdirectory inside the repo containing notes (uselumen backend)
-    #[arg(long, env = "GITHUB_PATH_PREFIX", default_value = "")]
+    #[arg(long, global = true, env = "GITHUB_PATH_PREFIX", default_value = "")]
     github_path_prefix: String,
 
     /// In-memory vault cache TTL in seconds (uselumen backend)
-    #[arg(long, env = "CACHE_TTL_SECONDS", default_value_t = 30)]
+    #[arg(long, global = true, env = "CACHE_TTL_SECONDS", default_value_t = 30)]
     cache_ttl_seconds: u64,
 
     /// Optional subcommand (stdio is the default transport)
@@ -113,6 +117,7 @@ async fn run_e2ee_stdio(config: Config) -> Result<(), Box<dyn std::error::Error>
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let _ = cli.command; // Only Stdio (or None) exists; always runs stdio.
+    lumen_mcp::proxy::set_cli_overrides(cli.proxy.clone(), cli.no_proxy.clone());
 
     let has_e2ee_creds =
         non_empty(&cli.recovery_key).is_some() || non_empty(&cli.passphrase).is_some();
@@ -134,7 +139,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cf_access_client_secret: cli.cf_access_client_secret,
                 cf_access_jwt: cli.cf_access_jwt,
                 cf_authorization: cli.cf_authorization,
-                upstream_proxy_url: non_empty(&cli.upstream_proxy_url).map(ToString::to_string),
+                upstream_proxy_url: None,
             };
             run_e2ee_stdio(config).await
         }
@@ -146,7 +151,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &cli.github_path_prefix,
                 cli.lumen_url.as_deref(),
                 cli.cache_ttl_seconds,
-                cli.upstream_proxy_url.as_deref(),
+                None,
             )?;
             let vault = Arc::new(
                 GitHubVaultClient::new(vault_config)

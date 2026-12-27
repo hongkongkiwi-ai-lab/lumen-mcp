@@ -4,6 +4,7 @@ pub mod crypto;
 pub mod http;
 pub mod mcp;
 pub mod notes;
+pub mod proxy;
 pub mod uselumen;
 
 pub use config::{

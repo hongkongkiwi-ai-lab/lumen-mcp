@@ -145,7 +145,9 @@ impl GitHubVaultClient {
         );
         headers.insert(USER_AGENT, HeaderValue::from_static("lumen-mcp/0.1.0"));
 
-        let mut builder = reqwest::Client::builder().default_headers(headers);
+        let builder = reqwest::Client::builder().default_headers(headers);
+        let mut builder = crate::proxy::apply_proxy(builder)
+            .map_err(|e| format!("Proxy configuration error: {e}"))?;
 
         if let Some(proxy_url) = &config.upstream_proxy_url {
             let proxy = Proxy::all(proxy_url)

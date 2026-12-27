@@ -33,7 +33,15 @@ You can invoke `lumen-mcp` directly (or `lumen-mcp stdio` for backwards compatib
 |---|---|---|---|
 | `--backend` | `LUMEN_BACKEND` | `auto` | Backend mode: `auto`, `e2ee`, `uselumen` (alias: `github`) |
 | `--lumen-url` | `LUMEN_URL` | `e2ee`: `https://lumen.coachmax.workers.dev`<br>`uselumen`: *(none)* | For `e2ee`: target Lumen server URL. For `uselumen`: optional web app base URL used only to generate deep links (`https://.../notes/{id}`) |
-| `--upstream-proxy-url` | `UPSTREAM_PROXY_URL` | *(none)* | Explicit upstream proxy URL applied to outbound HTTP requests on **both** backends (in addition to standard `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`) |
+| `--proxy` / `--upstream-proxy-url` | `MCP_PROXY` / `UPSTREAM_PROXY_URL` | *(none)* | Outbound proxy URL (`http://`, `https://`, `socks4://`, `socks4a://`, `socks5://`, `socks5h://`) applied on **both** backends |
+| `--no-proxy` | `NO_PROXY` / `no_proxy` | *(none)* | Comma-separated host/CIDR list bypassing proxy |
+| — | `MCP_PROXY_INSECURE` | *(none)* | Set to `1`/`true`/`yes` to disable TLS cert verification (for MITM proxies) |
+
+### Outbound Proxy Precedence
+
+1. Global CLI flags `--proxy` (alias `--upstream-proxy-url`) and `--no-proxy` (override all proxy env vars; prints a credential-redacted warning to `stderr` if env vars are also set)
+2. `MCP_PROXY` / `UPSTREAM_PROXY_URL` (single proxy URL for all schemes)
+3. Standard env vars: `HTTP_PROXY`/`http_proxy`, `HTTPS_PROXY`/`https_proxy`, `ALL_PROXY`/`all_proxy`, `SOCKS_PROXY`/`socks_proxy`, `NO_PROXY`/`no_proxy`
 
 ### E2EE Backend Options (`--backend e2ee`)
 
@@ -92,6 +100,15 @@ You can invoke `lumen-mcp` directly (or `lumen-mcp stdio` for backwards compatib
     }
   }
 }
+```
+
+### Docker / Apple Container (stdio)
+
+```bash
+docker build -t lumen-mcp .
+docker run -i --rm -e LUMEN_RECOVERY_KEY="XXXX-..." lumen-mcp stdio
+# or with uselumen backend:
+docker run -i --rm -e GITHUB_TOKEN="ghp_..." -e GITHUB_REPO="owner/lumen-vault" lumen-mcp --backend uselumen
 ```
 
 ## Tools & Resources

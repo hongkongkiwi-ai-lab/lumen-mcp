@@ -21,8 +21,9 @@ impl HttpResponse {
 /// `UPSTREAM_PROXY_URL` via `reqwest::Proxy::all(...)` in addition to standard
 /// `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` environment variables.
 pub fn build_http_client(upstream_proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
-    let mut builder =
-        reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let mut builder = crate::proxy::apply_proxy(builder)
+        .map_err(|e| format!("Proxy configuration error: {e}"))?;
 
     if let Some(proxy_url) = upstream_proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
         let proxy = reqwest::Proxy::all(proxy_url)
