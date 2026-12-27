@@ -21,8 +21,9 @@ pub async fn http_request(
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> Result<HttpResponse, String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let client = crate::proxy::apply_proxy(builder)
+        .map_err(|e| format!("Proxy configuration error: {e}"))?
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
