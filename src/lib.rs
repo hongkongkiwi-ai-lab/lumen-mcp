@@ -4,9 +4,9 @@ pub mod crypto;
 pub mod http;
 pub mod mcp;
 pub mod notes;
+pub mod uselumen;
 
-#[cfg(target_arch = "wasm32")]
-mod worker_entry;
-
-pub use config::{Config, DEFAULT_LUMEN_URL};
+pub use config::{
+    resolve_backend, BackendChoice, Config, ResolvedBackend, DEFAULT_LUMEN_URL,
+};
 pub use mcp::handle_jsonrpc;
