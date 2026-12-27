@@ -179,7 +179,7 @@ fn scan_inline(text: &str) -> InlineScanResult {
         // Priority !!1 / !!2 / !!3
         if bytes[i] == b'!' && i + 2 < len && bytes[i + 1] == b'!' {
             let digit = bytes[i + 2];
-            if matches!(digit, b'1' | b'2' | b'3') {
+            if matches!(digit, b'1'..=b'3') {
                 let after_ok = if i + 3 >= len {
                     true
                 } else {

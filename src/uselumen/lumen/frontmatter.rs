@@ -23,10 +23,7 @@ pub fn is_visible_frontmatter_entry(key: &str, value: &Value) -> bool {
             return false;
         }
     }
-    if value.is_null() {
-        return false;
-    }
-    true
+    !value.is_null()
 }
 
 pub fn get_visible_frontmatter(frontmatter: &Frontmatter) -> Frontmatter {
@@ -157,10 +154,7 @@ fn needs_yaml_quoting(s: &str) -> bool {
     }
     static ISO_DATE_RE: OnceLock<Regex> = OnceLock::new();
     let date_re = ISO_DATE_RE.get_or_init(|| Regex::new(r"^\d{4}-\d{2}-\d{2}").unwrap());
-    if date_re.is_match(s) {
-        return true;
-    }
-    false
+    date_re.is_match(s)
 }
 
 pub fn format_yaml_value(value: &Value) -> String {
