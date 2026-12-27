@@ -1,7 +1,4 @@
 /target
-/build
-/.wrangler
-.dev.vars
 .env
 .env.*
 *.log

@@ -1,14 +1,19 @@
+use lumen_mcp::config::{resolve_backend, BackendChoice, Config, ResolvedBackend, DEFAULT_LUMEN_URL};
 use lumen_mcp::crypto::{
     b64_encode, body_label, decrypt_text, derive_passphrase_key, encrypt_text, format_recovery_key,
     parse_recovery_key, random_bytes, title_label, wrap_key, KeyringData, KdfParams, MasterKeys,
     CHECK_LABEL, CHECK_TEXT, PASS_LABEL, RECOVERY_LABEL,
 };
+use lumen_mcp::http::build_http_client;
+use lumen_mcp::mcp::handle_jsonrpc;
 use lumen_mcp::notes::{
     append_task, clean_tags, delete_task_line, make_info, make_links, make_preview, parse_tasks,
     update_task_line,
 };
-use lumen_mcp::{handle_jsonrpc, Config, DEFAULT_LUMEN_URL};
+use lumen_mcp::uselumen::config::VaultConfig;
+use lumen_mcp::uselumen::storage::github::GitHubVaultClient;
 use serde_json::Value;
+use std::str::FromStr;
 
 #[test]
 fn recovery_key_roundtrip_and_forgiving_parse() {
@@ -109,11 +114,11 @@ async fn mcp_initialize_and_tools_list() {
         lumen_url: DEFAULT_LUMEN_URL.to_string(),
         recovery_key: None,
         passphrase: None,
-        mcp_api_key: None,
         cf_access_client_id: None,
         cf_access_client_secret: None,
         cf_access_jwt: None,
         cf_authorization: None,
+        upstream_proxy_url: None,
     };
 
     let init_req = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
@@ -125,11 +130,115 @@ async fn mcp_initialize_and_tools_list() {
     let tools_resp: Value =
         serde_json::from_str(&handle_jsonrpc(&cfg, tools_req).await.unwrap()).unwrap();
     let tools = tools_resp["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() >= 20);
+    assert_eq!(tools.len(), 25);
     assert!(tools.iter().any(|t| t["name"] == "create_note"));
     assert!(tools.iter().any(|t| t["name"] == "manage_task"));
+
+    // Resources list should expose 3 static resources + 1 resource template
+    let res_req = r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#;
+    let res_resp: Value =
+        serde_json::from_str(&handle_jsonrpc(&cfg, res_req).await.unwrap()).unwrap();
+    let resources = res_resp["result"]["resources"].as_array().unwrap();
+    let templates = res_resp["result"]["resourceTemplates"].as_array().unwrap();
+    assert_eq!(resources.len(), 3);
+    assert_eq!(templates.len(), 1);
 
     // Notification returns None
     let notif = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
     assert!(handle_jsonrpc(&cfg, notif).await.is_none());
+}
+
+#[test]
+fn backend_choice_parsing_and_alias() {
+    assert_eq!(BackendChoice::from_str("auto").unwrap(), BackendChoice::Auto);
+    assert_eq!(BackendChoice::from_str("e2ee").unwrap(), BackendChoice::E2ee);
+    assert_eq!(BackendChoice::from_str("E2EE").unwrap(), BackendChoice::E2ee);
+    assert_eq!(
+        BackendChoice::from_str("uselumen").unwrap(),
+        BackendChoice::Uselumen
+    );
+    assert_eq!(
+        BackendChoice::from_str("github").unwrap(),
+        BackendChoice::Uselumen
+    );
+    assert_eq!(
+        BackendChoice::from_str("GitHub").unwrap(),
+        BackendChoice::Uselumen
+    );
+    assert!(BackendChoice::from_str("unknown").is_err());
+}
+
+#[test]
+fn backend_auto_detection_rules() {
+    // Explicit choices always win regardless of credentials
+    assert_eq!(
+        resolve_backend(BackendChoice::E2ee, false, true).unwrap(),
+        ResolvedBackend::E2ee
+    );
+    assert_eq!(
+        resolve_backend(BackendChoice::Uselumen, true, false).unwrap(),
+        ResolvedBackend::Uselumen
+    );
+
+    // Auto with only GitHub creds -> uselumen
+    assert_eq!(
+        resolve_backend(BackendChoice::Auto, false, true).unwrap(),
+        ResolvedBackend::Uselumen
+    );
+    // Auto with only E2EE creds -> e2ee
+    assert_eq!(
+        resolve_backend(BackendChoice::Auto, true, false).unwrap(),
+        ResolvedBackend::E2ee
+    );
+    // Auto with neither -> default e2ee
+    assert_eq!(
+        resolve_backend(BackendChoice::Auto, false, false).unwrap(),
+        ResolvedBackend::E2ee
+    );
+    // Auto with both -> ambiguous error
+    let err = resolve_backend(BackendChoice::Auto, true, true).unwrap_err();
+    assert!(err.contains("--backend e2ee") && err.contains("--backend uselumen"));
+}
+
+#[test]
+fn upstream_proxy_url_support_both_backends() {
+    // E2EE HTTP client accepts valid proxy URL or None, rejects invalid proxy URL
+    assert!(build_http_client(None).is_ok());
+    assert!(build_http_client(Some("http://127.0.0.1:8080")).is_ok());
+    assert!(build_http_client(Some("socks5://127.0.0.1:1080")).is_ok());
+    assert!(build_http_client(Some("://not a valid proxy url")).is_err());
+
+    // uselumen VaultConfig + GitHubVaultClient accept valid proxy URL and reject invalid
+    let cfg_ok = VaultConfig::from_params(
+        Some("ghp_test"),
+        Some("owner/repo"),
+        "main",
+        "",
+        None,
+        30,
+        Some("http://127.0.0.1:8080"),
+    )
+    .unwrap();
+    assert_eq!(
+        cfg_ok.upstream_proxy_url.as_deref(),
+        Some("http://127.0.0.1:8080")
+    );
+    assert!(cfg_ok.lumen_url.is_none());
+    assert!(GitHubVaultClient::new(cfg_ok).is_ok());
+
+    let cfg_bad = VaultConfig::from_params(
+        Some("ghp_test"),
+        Some("owner/repo"),
+        "main",
+        "",
+        Some("https://notes.example.com/"),
+        30,
+        Some("://not a valid proxy url"),
+    )
+    .unwrap();
+    assert_eq!(
+        cfg_bad.lumen_url.as_deref(),
+        Some("https://notes.example.com")
+    );
+    assert!(GitHubVaultClient::new(cfg_bad).is_err());
 }

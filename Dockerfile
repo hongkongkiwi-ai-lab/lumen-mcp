@@ -11,12 +11,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 lumen
 COPY --from=build /src/target/release/lumen-mcp /usr/local/bin/lumen-mcp
-ENV HOME=/home/lumen \
-    HOST=0.0.0.0 \
-    PORT=8788
+ENV HOME=/home/lumen
 USER lumen
-EXPOSE 8788
 ENTRYPOINT ["lumen-mcp"]
-# Default to Streamable HTTP MCP server for Docker and Apple Container.
-# Override for stdio: `docker run -i --rm lumen-mcp stdio`
-CMD ["http", "--host", "0.0.0.0", "--port", "8788"]
+CMD ["stdio"]

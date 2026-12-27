@@ -1,3 +1,5 @@
+//! Native async HTTP client with optional explicit upstream proxy support.
+
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
     pub status: u16,
@@ -14,19 +16,33 @@ impl HttpResponse {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub async fn http_request(
+/// Build a reusable `reqwest::Client` that preserves manual redirect detection
+/// (for Cloudflare Access redirects) and applies an optional explicit
+/// `UPSTREAM_PROXY_URL` via `reqwest::Proxy::all(...)` in addition to standard
+/// `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` environment variables.
+pub fn build_http_client(upstream_proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
+    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let mut builder = crate::proxy::apply_proxy(builder)
+        .map_err(|e| format!("Proxy configuration error: {e}"))?;
+
+    if let Some(proxy_url) = upstream_proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
+        let proxy = reqwest::Proxy::all(proxy_url)
+            .map_err(|e| format!("Invalid upstream proxy URL \"{proxy_url}\": {e}"))?;
+        builder = builder.proxy(proxy);
+    }
+
+    builder
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))
+}
+
+pub async fn http_request_with_client(
+    client: &reqwest::Client,
     method: &str,
     url: &str,
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> Result<HttpResponse, String> {
-    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
-    let client = crate::proxy::apply_proxy(builder)
-        .map_err(|e| format!("Proxy configuration error: {e}"))?
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
-
     let method = reqwest::Method::from_bytes(method.as_bytes())
         .map_err(|e| format!("Invalid HTTP method: {e}"))?;
     let mut req = client.request(method, url);
@@ -36,8 +52,10 @@ pub async fn http_request(
     if let Some(b) = body {
         req = req.body(b.to_string());
     }
-
-    let res = req.send().await.map_err(|e| format!("Request failed: {e}"))?;
+    let res = req
+        .send()
+        .await
+        .map_err(|e| format!("Request failed: {e}"))?;
     let status = res.status().as_u16();
     let resp_headers = res
         .headers()
@@ -48,7 +66,6 @@ pub async fn http_request(
         .text()
         .await
         .map_err(|e| format!("Failed reading response body: {e}"))?;
-
     Ok(HttpResponse {
         status,
         body: resp_body,
@@ -56,56 +73,13 @@ pub async fn http_request(
     })
 }
 
-#[cfg(target_arch = "wasm32")]
 pub async fn http_request(
     method: &str,
     url: &str,
     headers: &[(String, String)],
     body: Option<&str>,
+    upstream_proxy_url: Option<&str>,
 ) -> Result<HttpResponse, String> {
-    use worker::{Fetch, Headers, Method, Request, RequestInit, RequestRedirect};
-
-    let m = match method {
-        "GET" => Method::Get,
-        "POST" => Method::Post,
-        "PATCH" => Method::Patch,
-        "PUT" => Method::Put,
-        "DELETE" => Method::Delete,
-        other => return Err(format!("Unsupported HTTP method: {other}")),
-    };
-
-    let hdrs = Headers::new();
-    for (k, v) in headers {
-        hdrs.set(k, v).map_err(|e| format!("Invalid header {k}: {e}"))?;
-    }
-
-    let mut init = RequestInit::new();
-    init.with_method(m)
-        .with_headers(hdrs)
-        .with_redirect(RequestRedirect::Manual);
-    if let Some(b) = body {
-        init.with_body(Some(worker::wasm_bindgen::JsValue::from_str(b)));
-    }
-
-    let req = Request::new_with_init(url, &init).map_err(|e| format!("Request init failed: {e}"))?;
-    let mut res = Fetch::Request(req)
-        .send()
-        .await
-        .map_err(|e| format!("Fetch failed: {e}"))?;
-
-    let status = res.status_code();
-    let resp_headers = res
-        .headers()
-        .entries()
-        .collect::<Vec<(String, String)>>();
-    let resp_body = res
-        .text()
-        .await
-        .map_err(|e| format!("Failed reading response body: {e}"))?;
-
-    Ok(HttpResponse {
-        status,
-        body: resp_body,
-        headers: resp_headers,
-    })
+    let client = build_http_client(upstream_proxy_url)?;
+    http_request_with_client(&client, method, url, headers, body).await
 }

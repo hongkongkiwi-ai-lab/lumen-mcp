@@ -1,11 +1,11 @@
-//! Async Lumen HTTP + E2EE client (shared between CLI and Cloudflare Worker).
+//! Async Lumen HTTP + E2EE client.
 
 use crate::config::Config;
 use crate::crypto::{
     body_label, file_meta_label, folder_label, is_ciphertext, preview_label,
     title_label, KeyringData, MasterKeys, SETTINGS_LABEL,
 };
-use crate::http::{http_request, HttpResponse};
+use crate::http::{build_http_client, http_request_with_client, HttpResponse};
 use crate::notes::{clean_tags, clean_title, new_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -91,15 +91,26 @@ pub struct DecryptedFileInfo {
 pub struct LumenClient {
     pub config: Config,
     pub keys: Option<MasterKeys>,
+    http_client: Result<reqwest::Client, String>,
 }
 
 impl LumenClient {
     pub fn new(config: Config) -> Self {
-        Self { config, keys: None }
+        let http_client = build_http_client(config.upstream_proxy_url.as_deref());
+        Self {
+            config,
+            keys: None,
+            http_client,
+        }
     }
 
     pub fn with_cached_keys(config: Config, keys: Option<MasterKeys>) -> Self {
-        Self { config, keys }
+        let http_client = build_http_client(config.upstream_proxy_url.as_deref());
+        Self {
+            config,
+            keys,
+            http_client,
+        }
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -122,10 +133,11 @@ impl LumenClient {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value, String> {
+        let client = self.http_client.as_ref().map_err(Clone::clone)?;
         let url = self.url(path);
         let serialized = body.map(|v| serde_json::to_string(v).unwrap_or_default());
         let headers = self.base_headers(serialized.is_some());
-        let res = http_request(method, &url, &headers, serialized.as_deref()).await?;
+        let res = http_request_with_client(client, method, &url, &headers, serialized.as_deref()).await?;
         parse_api_response(res)
     }
 

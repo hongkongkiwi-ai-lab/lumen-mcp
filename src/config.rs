@@ -1,16 +1,72 @@
-/// Hardcoded deployed Lumen server URL.
+//! Configuration and backend selection for the unified Lumen MCP server.
+
+use clap::ValueEnum;
+use std::str::FromStr;
+
+/// Hardcoded default deployed Lumen E2EE server URL.
 pub const DEFAULT_LUMEN_URL: &str = "https://lumen.coachmax.workers.dev";
 
-#[derive(Clone, Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum BackendChoice {
+    #[default]
+    Auto,
+    E2ee,
+    #[value(alias = "github")]
+    Uselumen,
+}
+
+impl FromStr for BackendChoice {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "e2ee" => Ok(Self::E2ee),
+            "uselumen" | "github" => Ok(Self::Uselumen),
+            other => Err(format!(
+                "Invalid backend \"{other}\". Expected one of: auto, e2ee, uselumen (alias: github)."
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedBackend {
+    E2ee,
+    Uselumen,
+}
+
+/// Resolve the active backend from explicit choice and available credentials.
+pub fn resolve_backend(
+    choice: BackendChoice,
+    has_e2ee_creds: bool,
+    has_github_creds: bool,
+) -> Result<ResolvedBackend, String> {
+    match choice {
+        BackendChoice::E2ee => Ok(ResolvedBackend::E2ee),
+        BackendChoice::Uselumen => Ok(ResolvedBackend::Uselumen),
+        BackendChoice::Auto => match (has_e2ee_creds, has_github_creds) {
+            (false, true) => Ok(ResolvedBackend::Uselumen),
+            (true, false) => Ok(ResolvedBackend::E2ee),
+            (true, true) => Err(
+                "Ambiguous backend configuration: both E2EE credentials (LUMEN_RECOVERY_KEY/LUMEN_PASSPHRASE) and GitHub vault credentials (GITHUB_TOKEN/GITHUB_REPO) are set. Specify --backend e2ee or --backend uselumen (or set LUMEN_BACKEND)."
+                    .to_string(),
+            ),
+            (false, false) => Ok(ResolvedBackend::E2ee),
+        },
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct Config {
     pub lumen_url: String,
     pub recovery_key: Option<String>,
     pub passphrase: Option<String>,
-    pub mcp_api_key: Option<String>,
     pub cf_access_client_id: Option<String>,
     pub cf_access_client_secret: Option<String>,
     pub cf_access_jwt: Option<String>,
     pub cf_authorization: Option<String>,
+    pub upstream_proxy_url: Option<String>,
 }
 
 impl Config {
@@ -31,10 +87,7 @@ impl Config {
             h.push(("cf-access-jwt-assertion".to_string(), jwt.to_string()));
         }
         if let Some(cookie) = non_empty(&self.cf_authorization) {
-            h.push((
-                "Cookie".to_string(),
-                format!("CF_Authorization={cookie}"),
-            ));
+            h.push(("Cookie".to_string(), format!("CF_Authorization={cookie}")));
         }
         h
     }
@@ -52,34 +105,8 @@ impl Config {
     pub fn has_secret(&self) -> bool {
         non_empty(&self.recovery_key).is_some() || non_empty(&self.passphrase).is_some()
     }
-
-    pub fn is_authorized(&self, auth_header: Option<&str>) -> bool {
-        let Some(expected) = non_empty(&self.mcp_api_key) else {
-            return true;
-        };
-        let Some(hdr) = auth_header else {
-            return false;
-        };
-        let presented = hdr
-            .strip_prefix("Bearer ")
-            .or_else(|| hdr.strip_prefix("bearer "))
-            .map(str::trim)
-            .unwrap_or("");
-        constant_time_eq(expected.as_bytes(), presented.as_bytes())
-    }
 }
 
 pub fn non_empty(opt: &Option<String>) -> Option<&str> {
     opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
-}
-
-pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }

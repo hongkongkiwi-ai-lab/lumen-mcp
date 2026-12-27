@@ -19,6 +19,7 @@ use std::sync::OnceLock;
 
 const PROXY_ENV_VARS: &[&str] = &[
     "MCP_PROXY",
+    "UPSTREAM_PROXY_URL",
     "HTTP_PROXY",
     "http_proxy",
     "HTTPS_PROXY",
@@ -190,7 +191,7 @@ impl ProxyConfig {
             };
         }
 
-        if let Some(mcp_proxy) = env_first(&["MCP_PROXY"], &lookup) {
+        if let Some(mcp_proxy) = env_first(&["MCP_PROXY", "UPSTREAM_PROXY_URL"], &lookup) {
             return Self {
                 explicit_all: Some(mcp_proxy),
                 http_proxy: None,

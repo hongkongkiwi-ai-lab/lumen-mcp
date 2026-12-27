@@ -2,40 +2,45 @@
 name = "lumen-mcp"
 version = "0.1.0"
 edition = "2021"
-description = "Lumen E2EE Notes MCP server (Cloudflare Worker + CLI with stdio and Streamable HTTP)"
+description = "Pure Rust stdio MCP server for Lumen E2EE Notes and uselumen.com GitHub vaults"
 license = "MIT"
-repository = "https://github.com/hongkongkiwi-cloudflare/lumen-mcp"
+repository = "https://github.com/hongkongkiwi-ai-lab/lumen-mcp"
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+name = "lumen_mcp"
+path = "src/lib.rs"
 
 [[bin]]
 name = "lumen-mcp"
 path = "src/main.rs"
 
 [dependencies]
-aes-gcm = "0.10"
+# Shared / MCP / async
+async-trait = "0.1"
 base64 = "0.22"
-getrandom = "0.2"
-hkdf = "0.12"
-hmac = "0.12"
-pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
-regex = "1"
+clap = { version = "4", features = ["derive", "env"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "socks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# E2EE backend crypto & text normalization
+aes-gcm = "0.10"
+getrandom = "0.2"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 unicode-normalization = "0.1"
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-axum = "0.8"
-clap = { version = "4", features = ["derive", "env"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "socks"] }
-tokio = { version = "1", features = ["full"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-console_error_panic_hook = "0.1"
-getrandom = { version = "0.2", features = ["js"] }
-worker = "0.9"
+# uselumen.com GitHub vault backend
+chrono = { version = "0.4", features = ["serde"] }
+futures = "0.3"
+percent-encoding = "2"
+regex = "1"
+serde_yaml = "0.9"
+thiserror = "2"
 
 [profile.release]
 opt-level = "s"
