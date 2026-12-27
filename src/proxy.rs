@@ -8,7 +8,7 @@
 //! 2. `MCP_PROXY` (single proxy URL for all schemes)
 //! 3. Standard proxy env vars: `HTTP_PROXY` / `http_proxy`,
 //!    `HTTPS_PROXY` / `https_proxy`, `ALL_PROXY` / `all_proxy`,
-//!    `SOCKS_PROXY` / `socks_proxy`, `NO_PROXY` / `no_proxy`
+//!    `SOCKS_PROXY` / `socks_proxy` / `SOCKS5_PROXY` / `socks5_proxy`, `NO_PROXY` / `no_proxy`
 //! 4. `MCP_PROXY_INSECURE=1|true|yes` (optional TLS verification disable for MITM proxies)
 //!
 //! Supported proxy URL schemes: `http://`, `https://`, `socks5://`, `socks5h://`,
@@ -28,6 +28,8 @@ const PROXY_ENV_VARS: &[&str] = &[
     "all_proxy",
     "SOCKS_PROXY",
     "socks_proxy",
+    "SOCKS5_PROXY",
+    "socks5_proxy",
 ];
 
 const NO_PROXY_ENV_VARS: &[&str] = &["NO_PROXY", "no_proxy"];
@@ -204,7 +206,10 @@ impl ProxyConfig {
             http_proxy: env_first(&["HTTP_PROXY", "http_proxy"], &lookup),
             https_proxy: env_first(&["HTTPS_PROXY", "https_proxy"], &lookup),
             all_proxy: env_first(&["ALL_PROXY", "all_proxy"], &lookup),
-            socks_proxy: env_first(&["SOCKS_PROXY", "socks_proxy"], &lookup),
+            socks_proxy: env_first(
+                &["SOCKS_PROXY", "socks_proxy", "SOCKS5_PROXY", "socks5_proxy"],
+                &lookup,
+            ),
             no_proxy,
             insecure_tls,
         }
@@ -260,6 +265,9 @@ impl ProxyConfig {
         }
 
         if self.insecure_tls {
+            eprintln!(
+                "lumen-mcp WARNING: MCP_PROXY_INSECURE is enabled — TLS certificate verification is disabled."
+            );
             builder = builder.danger_accept_invalid_certs(true);
         }
 
@@ -365,6 +373,26 @@ mod tests {
         assert_eq!(cfg.socks_proxy.as_deref(), Some("socks5h://127.0.0.1:1080"));
         assert_eq!(cfg.no_proxy.as_deref(), Some("localhost,.internal"));
         assert!(cfg.apply(reqwest::Client::builder()).is_ok());
+    }
+
+    #[test]
+    fn reads_socks5_proxy_env_vars_and_warns_on_override() {
+        let env = env_map(&[("SOCKS5_PROXY", "socks5h://127.0.0.1:1080")]);
+        let cfg = ProxyConfig::from_sources(None, None, |k| env.get(k).cloned());
+        assert_eq!(cfg.socks_proxy.as_deref(), Some("socks5h://127.0.0.1:1080"));
+        assert!(cfg.apply(reqwest::Client::builder()).is_ok());
+
+        let env_lower = env_map(&[("socks5_proxy", "socks5://127.0.0.1:1081")]);
+        let cfg_lower = ProxyConfig::from_sources(None, None, |k| env_lower.get(k).cloned());
+        assert_eq!(
+            cfg_lower.socks_proxy.as_deref(),
+            Some("socks5://127.0.0.1:1081")
+        );
+
+        let warning =
+            detect_override_warning(Some("http://override:8080"), None, |k| env.get(k).cloned())
+                .expect("expected override warning for SOCKS5_PROXY");
+        assert!(warning.contains("SOCKS5_PROXY"));
     }
 
     #[tokio::test]

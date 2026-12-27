@@ -5,11 +5,100 @@ use crate::config::Config;
 use crate::notes::{append_task, clean_tags, delete_task_line, parse_tasks, update_task_line};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
+/// Maximum allowed bytes for a single JSON-RPC stdio line (2 MiB).
+pub const MAX_STDIO_LINE_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug)]
+pub enum BoundedReadError {
+    LineTooLong { max_bytes: usize },
+    InvalidUtf8(std::string::FromUtf8Error),
+    Io(std::io::Error),
+}
+
+impl fmt::Display for BoundedReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LineTooLong { max_bytes } => {
+                write!(
+                    f,
+                    "JSON-RPC message exceeds maximum line size of {max_bytes} bytes"
+                )
+            }
+            Self::InvalidUtf8(e) => write!(f, "Invalid UTF-8 in stdio message: {e}"),
+            Self::Io(e) => write!(f, "Failed to read from stdin: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for BoundedReadError {}
+
+/// Read a single newline-delimited message from `reader`, capping buffered
+/// bytes to `max_bytes`. If a line exceeds `max_bytes`, the remainder of the
+/// line up to `'\n'` (or EOF) is drained without allocating past the cap so
+/// subsequent lines can still be read cleanly.
+pub async fn read_bounded_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Option<String>, BoundedReadError> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut oversized = false;
+
+    loop {
+        let chunk = reader.fill_buf().await.map_err(BoundedReadError::Io)?;
+        if chunk.is_empty() {
+            if oversized {
+                return Err(BoundedReadError::LineTooLong { max_bytes });
+            }
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            if buf.ends_with(b"\r") {
+                buf.pop();
+            }
+            let line = String::from_utf8(buf).map_err(BoundedReadError::InvalidUtf8)?;
+            return Ok(Some(line));
+        }
+
+        let newline_pos = chunk.iter().position(|&b| b == b'\n');
+        let take = newline_pos.map_or(chunk.len(), |i| i + 1);
+
+        if !oversized {
+            let content_len = newline_pos.unwrap_or(take);
+            if buf.len().saturating_add(content_len) > max_bytes {
+                oversized = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(&chunk[..content_len]);
+            }
+        }
+
+        reader.consume(take);
+
+        if newline_pos.is_some() {
+            if oversized {
+                return Err(BoundedReadError::LineTooLong { max_bytes });
+            }
+            if buf.ends_with(b"\r") {
+                buf.pop();
+            }
+            let line = String::from_utf8(buf).map_err(BoundedReadError::InvalidUtf8)?;
+            return Ok(Some(line));
+        }
+    }
+}
+
 pub async fn handle_jsonrpc(config: &Config, raw: &str) -> Option<String> {
+    let mut client = LumenClient::new(config.clone());
+    handle_jsonrpc_with_client(&mut client, raw).await
+}
+
+pub async fn handle_jsonrpc_with_client(client: &mut LumenClient, raw: &str) -> Option<String> {
     let req: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
         Err(e) => {
@@ -25,9 +114,19 @@ pub async fn handle_jsonrpc(config: &Config, raw: &str) -> Option<String> {
     };
 
     if let Some(batch) = req.as_array() {
+        if batch.is_empty() {
+            return Some(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": -32600, "message": "Invalid Request: empty batch" }
+                })
+                .to_string(),
+            );
+        }
         let mut responses = Vec::new();
         for item in batch {
-            if let Some(resp) = handle_single(config, item).await {
+            if let Some(resp) = handle_single(client, item).await {
                 responses.push(resp);
             }
         }
@@ -38,20 +137,54 @@ pub async fn handle_jsonrpc(config: &Config, raw: &str) -> Option<String> {
         };
     }
 
-    handle_single(config, &req).await.map(|v| v.to_string())
+    handle_single(client, &req).await.map(|v| v.to_string())
 }
 
-async fn handle_single(config: &Config, req: &Value) -> Option<Value> {
+fn resource_templates_json() -> Value {
+    json!([
+        {
+            "uriTemplate": "lumen://notes/{id}",
+            "name": "Lumen Note",
+            "description": "Full decrypted note by ID",
+            "mimeType": "application/json"
+        }
+    ])
+}
+
+async fn handle_single(client: &mut LumenClient, req: &Value) -> Option<Value> {
+    if !req.is_object() {
+        return Some(json!({
+            "jsonrpc": "2.0",
+            "id": Value::Null,
+            "error": { "code": -32600, "message": "Invalid Request: request must be a JSON object" }
+        }));
+    }
+
     let id = req.get("id").cloned();
-    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+    if req.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Some(json!({
+            "jsonrpc": "2.0",
+            "id": id.unwrap_or(Value::Null),
+            "error": { "code": -32600, "message": "Invalid Request: jsonrpc must be \"2.0\"" }
+        }));
+    }
+
+    let Some(method) = req
+        .get("method")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
+    else {
+        return Some(json!({
+            "jsonrpc": "2.0",
+            "id": id.unwrap_or(Value::Null),
+            "error": { "code": -32600, "message": "Invalid Request: missing or invalid method" }
+        }));
+    };
+
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
 
-    // Notification (no id) -> no response
-    let is_notification = id.is_none() || method.starts_with("notifications/");
-    if is_notification {
-        return None;
-    }
-    let id = id.unwrap_or(Value::Null);
+    // JSON-RPC 2.0 notification: only suppress response when `id` is absent.
+    let id = id?;
 
     let result: Result<Value, (i32, String)> = match method {
         "initialize" => {
@@ -76,7 +209,7 @@ async fn handle_single(config: &Config, req: &Value) -> Option<Value> {
                 },
                 "instructions": format!(
                     "MCP server for Lumen E2EE notes at {}. Use list_notes/search_notes/get_note/create_note/update_note/manage_task and folder/tag/version tools.",
-                    config.normalized_url()
+                    client.config.normalized_url()
                 )
             }))
         }
@@ -88,8 +221,7 @@ async fn handle_single(config: &Config, req: &Value) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let mut client = LumenClient::new(config.clone());
-            match call_tool(&mut client, name, &args).await {
+            match call_tool(client, name, &args).await {
                 Ok(data) => Ok(json!({
                     "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data).unwrap_or_default() }],
                     "isError": false
@@ -121,19 +253,14 @@ async fn handle_single(config: &Config, req: &Value) -> Option<Value> {
                     "mimeType": "application/json"
                 }
             ],
-            "resourceTemplates": [
-                {
-                    "uriTemplate": "lumen://notes/{id}",
-                    "name": "Lumen Note",
-                    "description": "Full decrypted note by ID",
-                    "mimeType": "application/json"
-                }
-            ]
+            "resourceTemplates": resource_templates_json()
+        })),
+        "resources/templates/list" => Ok(json!({
+            "resourceTemplates": resource_templates_json()
         })),
         "resources/read" => {
             let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
-            let mut client = LumenClient::new(config.clone());
-            match read_resource(&mut client, uri).await {
+            match read_resource(client, uri).await {
                 Ok(val) => Ok(json!({
                     "contents": [{
                         "uri": uri,
@@ -884,13 +1011,28 @@ fn note_meta_view(
     })
 }
 
+fn tool_annotations(read_only: bool, destructive: bool, idempotent: bool) -> Value {
+    json!({
+        "readOnlyHint": read_only,
+        "destructiveHint": destructive,
+        "idempotentHint": idempotent,
+        "openWorldHint": false
+    })
+}
+
 fn tool_definitions() -> Value {
+    let ro = tool_annotations(true, false, true);
+    let create = tool_annotations(false, false, false);
+    let soft_idem = tool_annotations(false, false, true);
+    let mutate = tool_annotations(false, true, false);
+    let destruct_idem = tool_annotations(false, true, true);
+
     json!([
         {
             "name": "get_stats",
             "description": "Get Lumen vault statistics (note counts, trash, chars, files, drawings).",
             "inputSchema": { "type": "object", "properties": {} },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "list_notes",
@@ -908,7 +1050,7 @@ fn tool_definitions() -> Value {
                     "offset": { "type": "integer", "minimum": 0 }
                 }
             },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "search_notes",
@@ -925,7 +1067,7 @@ fn tool_definitions() -> Value {
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
                 }
             },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "get_note",
@@ -935,7 +1077,7 @@ fn tool_definitions() -> Value {
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"]
             },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "create_note",
@@ -951,7 +1093,8 @@ fn tool_definitions() -> Value {
                     "id": { "type": "string", "description": "Optional explicit note ID." }
                 },
                 "required": ["title"]
-            }
+            },
+            "annotations": create
         },
         {
             "name": "update_note",
@@ -972,7 +1115,8 @@ fn tool_definitions() -> Value {
                     "base_version": { "type": "integer" }
                 },
                 "required": ["id"]
-            }
+            },
+            "annotations": mutate
         },
         {
             "name": "trash_note",
@@ -981,7 +1125,8 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"]
-            }
+            },
+            "annotations": soft_idem
         },
         {
             "name": "restore_note",
@@ -990,7 +1135,8 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"]
-            }
+            },
+            "annotations": soft_idem
         },
         {
             "name": "delete_note",
@@ -1000,13 +1146,13 @@ fn tool_definitions() -> Value {
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"]
             },
-            "annotations": { "destructiveHint": true }
+            "annotations": destruct_idem
         },
         {
             "name": "empty_trash",
             "description": "Permanently delete all trashed notes.",
             "inputSchema": { "type": "object", "properties": {} },
-            "annotations": { "destructiveHint": true }
+            "annotations": destruct_idem
         },
         {
             "name": "list_versions",
@@ -1016,7 +1162,7 @@ fn tool_definitions() -> Value {
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"]
             },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "get_version",
@@ -1029,7 +1175,7 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["note_id", "version_id"]
             },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "get_backlinks",
@@ -1039,13 +1185,13 @@ fn tool_definitions() -> Value {
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"]
             },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "list_folders",
             "description": "List all decrypted folders with hierarchy paths and note counts.",
             "inputSchema": { "type": "object", "properties": {} },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "create_folder",
@@ -1058,7 +1204,8 @@ fn tool_definitions() -> Value {
                     "sort": { "type": "integer" }
                 },
                 "required": ["name"]
-            }
+            },
+            "annotations": create
         },
         {
             "name": "update_folder",
@@ -1072,7 +1219,8 @@ fn tool_definitions() -> Value {
                     "sort": { "type": "integer" }
                 },
                 "required": ["id"]
-            }
+            },
+            "annotations": soft_idem
         },
         {
             "name": "delete_folder",
@@ -1082,7 +1230,7 @@ fn tool_definitions() -> Value {
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"]
             },
-            "annotations": { "destructiveHint": true }
+            "annotations": destruct_idem
         },
         {
             "name": "list_tags",
@@ -1091,7 +1239,7 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": { "include_trashed": { "type": "boolean" } }
             },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "rename_or_delete_tag",
@@ -1104,7 +1252,7 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["old_tag"]
             },
-            "annotations": { "destructiveHint": true }
+            "annotations": destruct_idem
         },
         {
             "name": "search_tasks",
@@ -1117,7 +1265,7 @@ fn tool_definitions() -> Value {
                     "note_id": { "type": "string" }
                 }
             },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "manage_task",
@@ -1134,13 +1282,14 @@ fn tool_definitions() -> Value {
                     "match_text": { "type": "string" }
                 },
                 "required": ["note_id", "action"]
-            }
+            },
+            "annotations": mutate
         },
         {
             "name": "list_files",
             "description": "List encrypted uploaded files with decrypted filenames and MIME types.",
             "inputSchema": { "type": "object", "properties": {} },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "delete_file",
@@ -1150,13 +1299,13 @@ fn tool_definitions() -> Value {
                 "properties": { "id": { "type": "string" } },
                 "required": ["id"]
             },
-            "annotations": { "destructiveHint": true }
+            "annotations": destruct_idem
         },
         {
             "name": "get_settings",
             "description": "Get decrypted Lumen user settings.",
             "inputSchema": { "type": "object", "properties": {} },
-            "annotations": { "readOnlyHint": true }
+            "annotations": ro
         },
         {
             "name": "update_settings",
@@ -1165,7 +1314,8 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": { "settings": { "type": "object" } },
                 "required": ["settings"]
-            }
+            },
+            "annotations": destruct_idem
         }
     ])
 }

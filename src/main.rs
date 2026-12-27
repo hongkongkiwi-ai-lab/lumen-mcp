@@ -1,14 +1,17 @@
 use clap::{Parser, Subcommand};
+use lumen_mcp::client::LumenClient;
 use lumen_mcp::config::{
     non_empty, resolve_backend, BackendChoice, Config, ResolvedBackend, DEFAULT_LUMEN_URL,
 };
-use lumen_mcp::http::build_http_client;
-use lumen_mcp::mcp::handle_jsonrpc;
+use lumen_mcp::mcp::{
+    handle_jsonrpc_with_client, read_bounded_line, BoundedReadError, MAX_STDIO_LINE_BYTES,
+};
 use lumen_mcp::uselumen::config::VaultConfig;
 use lumen_mcp::uselumen::mcp::server::LumenMcpServer;
 use lumen_mcp::uselumen::storage::github::GitHubVaultClient;
+use serde_json::{json, Value};
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
@@ -92,20 +95,57 @@ enum Commands {
 }
 
 async fn run_e2ee_stdio(config: Config) -> Result<(), Box<dyn std::error::Error>> {
-    // Validate proxy URL / HTTP client configuration up front.
-    build_http_client(config.upstream_proxy_url.as_deref())
-        .map_err(|e| format!("Failed to initialize E2EE HTTP client: {e}"))?;
+    // Validate transport security + proxy URL / HTTP client up front and reuse
+    // a single LumenClient across all requests so derived MasterKeys are cached.
+    let mut client = LumenClient::try_new(config)
+        .map_err(|e| format!("Failed to initialize E2EE client: {e}"))?;
 
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
-    let mut lines = BufReader::new(stdin).lines();
+    let mut reader = BufReader::new(stdin);
 
-    while let Some(line) = lines.next_line().await? {
+    loop {
+        let line = match read_bounded_line(&mut reader, MAX_STDIO_LINE_BYTES).await {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
+            Err(BoundedReadError::LineTooLong { max_bytes }) => {
+                let err = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": {
+                        "code": -32600,
+                        "message": format!("Invalid Request: message exceeds maximum line size of {max_bytes} bytes")
+                    }
+                })
+                .to_string();
+                stdout.write_all(err.as_bytes()).await?;
+                stdout.write_all(b"\n").await?;
+                stdout.flush().await?;
+                continue;
+            }
+            Err(BoundedReadError::InvalidUtf8(e)) => {
+                let err = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": {
+                        "code": -32700,
+                        "message": format!("Parse error: invalid UTF-8: {e}")
+                    }
+                })
+                .to_string();
+                stdout.write_all(err.as_bytes()).await?;
+                stdout.write_all(b"\n").await?;
+                stdout.flush().await?;
+                continue;
+            }
+            Err(BoundedReadError::Io(e)) => return Err(e.into()),
+        };
+
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(resp) = handle_jsonrpc(&config, trimmed).await {
+        if let Some(resp) = handle_jsonrpc_with_client(&mut client, trimmed).await {
             stdout.write_all(resp.as_bytes()).await?;
             stdout.write_all(b"\n").await?;
             stdout.flush().await?;

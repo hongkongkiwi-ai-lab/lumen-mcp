@@ -1,3 +1,4 @@
+use crate::mcp::{read_bounded_line, BoundedReadError, MAX_STDIO_LINE_BYTES};
 use crate::uselumen::config::build_note_url;
 use crate::uselumen::lumen::dates::{
     format_date, format_date_distance, format_week, format_week_distance, is_valid_date_string,
@@ -31,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 
 pub const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 pub const SERVER_NAME: &str = "lumen-mcp";
@@ -294,13 +295,52 @@ impl<V: VaultBackend> LumenMcpServer<V> {
     pub async fn run_stdio(&self) -> Result<(), String> {
         let stdin = tokio::io::stdin();
         let mut stdout = tokio::io::stdout();
-        let mut reader = BufReader::new(stdin).lines();
+        let mut reader = BufReader::new(stdin);
 
-        while let Some(line) = reader
-            .next_line()
-            .await
-            .map_err(|e| format!("Failed to read from stdin: {e}"))?
-        {
+        loop {
+            let line = match read_bounded_line(&mut reader, MAX_STDIO_LINE_BYTES).await {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(BoundedReadError::LineTooLong { max_bytes }) => {
+                    let resp = err_response(
+                        Value::Null,
+                        -32600,
+                        format!(
+                            "Invalid Request: message exceeds maximum line size of {max_bytes} bytes"
+                        ),
+                    );
+                    let mut serialized = serde_json::to_string(&resp)
+                        .map_err(|e| format!("Failed to serialize response: {e}"))?;
+                    serialized.push('\n');
+                    stdout
+                        .write_all(serialized.as_bytes())
+                        .await
+                        .map_err(|e| format!("Failed to write to stdout: {e}"))?;
+                    stdout
+                        .flush()
+                        .await
+                        .map_err(|e| format!("Failed to flush stdout: {e}"))?;
+                    continue;
+                }
+                Err(BoundedReadError::InvalidUtf8(e)) => {
+                    let resp = err_response(Value::Null, -32700, format!("Parse error: {e}"));
+                    let mut serialized = serde_json::to_string(&resp)
+                        .map_err(|e| format!("Failed to serialize response: {e}"))?;
+                    serialized.push('\n');
+                    stdout
+                        .write_all(serialized.as_bytes())
+                        .await
+                        .map_err(|e| format!("Failed to write to stdout: {e}"))?;
+                    stdout
+                        .flush()
+                        .await
+                        .map_err(|e| format!("Failed to flush stdout: {e}"))?;
+                    continue;
+                }
+                Err(BoundedReadError::Io(e)) => {
+                    return Err(format!("Failed to read from stdin: {e}"));
+                }
+            };
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 continue;
@@ -331,6 +371,22 @@ impl<V: VaultBackend> LumenMcpServer<V> {
     }
 
     pub async fn handle_request(&self, req: JsonRpcRequest) -> Option<JsonRpcResponse> {
+        if let Some(ref version) = req.jsonrpc {
+            if version != "2.0" {
+                return Some(err_response(
+                    req.id.unwrap_or(Value::Null),
+                    -32600,
+                    "Invalid Request: jsonrpc must be \"2.0\"",
+                ));
+            }
+        } else {
+            return Some(err_response(
+                req.id.unwrap_or(Value::Null),
+                -32600,
+                "Invalid Request: missing jsonrpc \"2.0\"",
+            ));
+        }
+
         let Some(id) = req.id else {
             // JSON-RPC notification (e.g. notifications/initialized, notifications/cancelled)
             return None;
@@ -362,7 +418,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                 let uri = get_str(&params, "uri").unwrap_or("");
                 match self.read_resource(uri).await {
                     Ok(res) => ok_response(id, res),
-                    Err(msg) => err_response(id, -32602, msg),
+                    Err(msg) => err_response(id, -32002, msg),
                 }
             }
             other => err_response(id, -32601, format!("Method not found: {other}")),
@@ -515,21 +571,36 @@ impl<V: VaultBackend> LumenMcpServer<V> {
         Err(format!("Unknown resource URI: {uri}"))
     }
 
+    fn tool_annotations(read_only: bool, destructive: bool, idempotent: bool) -> Value {
+        json!({
+            "readOnlyHint": read_only,
+            "destructiveHint": destructive,
+            "idempotentHint": idempotent,
+            "openWorldHint": false
+        })
+    }
+
     fn tool_definitions() -> Value {
+        let ro = Self::tool_annotations(true, false, true);
+        let create = Self::tool_annotations(false, false, false);
+        let upsert = Self::tool_annotations(false, false, true);
+        let mutate = Self::tool_annotations(false, true, false);
+        let destruct_idem = Self::tool_annotations(false, true, true);
+
         json!([
             {
                 "name": "vault_stats",
                 "title": "Get Vault Statistics",
                 "description": "Return counts for notes by type, pinned notes, tasks, tags, links, broken links, orphan notes, attachments, commit SHA, and configured Lumen server URL.",
                 "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "refresh_vault_cache",
                 "title": "Refresh Vault Cache",
                 "description": "Force-refresh the in-memory vault cache from GitHub HEAD.",
                 "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "list_notes",
@@ -546,7 +617,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "offset": { "type": "integer", "minimum": 0 }
                     }
                 },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "search_notes",
@@ -562,7 +633,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     },
                     "required": ["query"]
                 },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "get_note",
@@ -577,7 +648,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     },
                     "required": ["id"]
                 },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "create_note",
@@ -593,7 +664,8 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "commitMessage": { "type": "string" }
                     },
                     "required": ["content"]
-                }
+                },
+                "annotations": create
             },
             {
                 "name": "update_note",
@@ -612,7 +684,8 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "commitMessage": { "type": "string" }
                     },
                     "required": ["id"]
-                }
+                },
+                "annotations": mutate
             },
             {
                 "name": "delete_note",
@@ -627,7 +700,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     },
                     "required": ["id"]
                 },
-                "annotations": { "destructiveHint": true }
+                "annotations": destruct_idem
             },
             {
                 "name": "rename_note",
@@ -642,7 +715,8 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "commitMessage": { "type": "string" }
                     },
                     "required": ["oldId", "newId"]
-                }
+                },
+                "annotations": mutate
             },
             {
                 "name": "update_frontmatter",
@@ -665,7 +739,8 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "commitMessage": { "type": "string" }
                     },
                     "required": ["id"]
-                }
+                },
+                "annotations": mutate
             },
             {
                 "name": "get_or_create_daily_note",
@@ -679,7 +754,8 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "initialContent": { "type": "string" },
                         "templateNameOrId": { "type": "string" }
                     }
-                }
+                },
+                "annotations": upsert
             },
             {
                 "name": "get_or_create_weekly_note",
@@ -692,7 +768,8 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "createIfMissing": { "type": "boolean" },
                         "initialContent": { "type": "string" }
                     }
-                }
+                },
+                "annotations": upsert
             },
             {
                 "name": "list_tags",
@@ -704,7 +781,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "prefix": { "type": "string", "description": "Optional tag prefix filter (without #)" }
                     }
                 },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "rename_or_delete_tag",
@@ -719,7 +796,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     },
                     "required": ["oldTag", "newTag"]
                 },
-                "annotations": { "destructiveHint": true }
+                "annotations": destruct_idem
             },
             {
                 "name": "get_note_graph",
@@ -731,7 +808,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "id": { "type": "string", "description": "Optional note ID. Omit for vault-wide broken links and orphan notes." }
                     }
                 },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "search_tasks",
@@ -745,7 +822,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "offset": { "type": "integer", "minimum": 0 }
                     }
                 },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "manage_task",
@@ -768,14 +845,15 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "commitMessage": { "type": "string" }
                     },
                     "required": ["noteId", "action"]
-                }
+                },
+                "annotations": mutate
             },
             {
                 "name": "list_templates",
                 "title": "List Templates",
                 "description": "List all template notes in the vault with their parsed metadata and input definitions.",
                 "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "create_note_from_template",
@@ -791,7 +869,8 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "commitMessage": { "type": "string" }
                     },
                     "required": ["template"]
-                }
+                },
+                "annotations": create
             },
             {
                 "name": "resolve_note_embeds",
@@ -805,7 +884,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     },
                     "required": ["id"]
                 },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "get_footnotes",
@@ -819,7 +898,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     },
                     "required": ["noteId"]
                 },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "list_attachments",
@@ -831,7 +910,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "limit": { "type": "integer", "minimum": 1, "maximum": 500 }
                     }
                 },
-                "annotations": { "readOnlyHint": true }
+                "annotations": ro
             },
             {
                 "name": "upload_attachment",
@@ -846,7 +925,8 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         "commitMessage": { "type": "string" }
                     },
                     "required": ["path", "contentBase64"]
-                }
+                },
+                "annotations": create
             }
         ])
     }
@@ -940,16 +1020,17 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     .iter()
                     .skip(offset)
                     .take(limit)
-                    .map(|note| {
-                        let mut v = serde_json::to_value(to_note_summary(note, lumen_url)).unwrap();
+                    .map(|note| -> Result<Value, String> {
+                        let mut v = serde_json::to_value(to_note_summary(note, lumen_url))
+                            .map_err(|e| format!("Failed to serialize note summary: {e}"))?;
                         if include_content {
                             if let Some(m) = v.as_object_mut() {
                                 m.insert("content".to_string(), json!(note.content));
                             }
                         }
-                        v
+                        Ok(v)
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>, _>>()?;
                 Ok(json!({
                     "query": query,
                     "total": total,
@@ -1001,14 +1082,15 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     .tasks
                     .iter()
                     .enumerate()
-                    .map(|(task_index, task)| {
-                        let mut v = serde_json::to_value(task).unwrap();
+                    .map(|(task_index, task)| -> Result<Value, String> {
+                        let mut v = serde_json::to_value(task)
+                            .map_err(|e| format!("Failed to serialize task: {e}"))?;
                         if let Some(m) = v.as_object_mut() {
                             m.insert("taskIndex".to_string(), json!(task_index));
                         }
-                        v
+                        Ok(v)
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>, _>>()?;
 
                 let mut resp = json!({
                     "id": note.id,
@@ -1339,14 +1421,15 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         .tasks
                         .iter()
                         .enumerate()
-                        .map(|(task_index, t)| {
-                            let mut v = serde_json::to_value(t).unwrap();
+                        .map(|(task_index, t)| -> Result<Value, String> {
+                            let mut v = serde_json::to_value(t)
+                                .map_err(|e| format!("Failed to serialize task: {e}"))?;
                             if let Some(m) = v.as_object_mut() {
                                 m.insert("taskIndex".to_string(), json!(task_index));
                             }
-                            v
+                            Ok(v)
                         })
-                        .collect();
+                        .collect::<Result<Vec<_>, _>>()?;
                     return Ok(json!({
                         "created": false,
                         "id": existing.id,
@@ -1373,17 +1456,16 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                 let mut content = initial_content.unwrap_or("").to_string();
                 if let Some(tpl_name_or_id) = template_ref {
                     let target_lower = tpl_name_or_id.to_ascii_lowercase();
-                    let tpl_note = data.notes.iter().find(|n| {
-                        extract_template(n)
-                            .map(|tpl| {
-                                n.id == tpl_name_or_id
-                                    || tpl.name.to_ascii_lowercase() == target_lower
-                            })
-                            .unwrap_or(false)
-                    });
-                    let tpl_note = tpl_note
+                    let tpl = data
+                        .notes
+                        .iter()
+                        .find_map(|n| {
+                            let tpl = extract_template(n)?;
+                            (n.id == tpl_name_or_id
+                                || tpl.name.to_ascii_lowercase() == target_lower)
+                                .then_some(tpl)
+                        })
                         .ok_or_else(|| format!("Template \"{tpl_name_or_id}\" not found."))?;
-                    let tpl = extract_template(tpl_note).unwrap();
                     let mut inputs = BTreeMap::new();
                     inputs.insert("date".to_string(), date_id.clone());
                     let rendered = render_template(&tpl, &inputs, None)?;
@@ -1430,14 +1512,15 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         .tasks
                         .iter()
                         .enumerate()
-                        .map(|(task_index, t)| {
-                            let mut v = serde_json::to_value(t).unwrap();
+                        .map(|(task_index, t)| -> Result<Value, String> {
+                            let mut v = serde_json::to_value(t)
+                                .map_err(|e| format!("Failed to serialize task: {e}"))?;
                             if let Some(m) = v.as_object_mut() {
                                 m.insert("taskIndex".to_string(), json!(task_index));
                             }
-                            v
+                            Ok(v)
                         })
-                        .collect();
+                        .collect::<Result<Vec<_>, _>>()?;
                     return Ok(json!({
                         "created": false,
                         "id": existing.id,
@@ -1857,20 +1940,15 @@ impl<V: VaultBackend> LumenMcpServer<V> {
 
                 let data = self.vault.load_vault(false).await?;
                 let target_lower = template_ref.to_ascii_lowercase();
-                let tpl_note = data
+                let tpl = data
                     .notes
                     .iter()
-                    .find(|n| {
-                        extract_template(n)
-                            .map(|tpl| {
-                                n.id == template_ref
-                                    || tpl.name.to_ascii_lowercase() == target_lower
-                            })
-                            .unwrap_or(false)
+                    .find_map(|n| {
+                        let tpl = extract_template(n)?;
+                        (n.id == template_ref || tpl.name.to_ascii_lowercase() == target_lower)
+                            .then_some(tpl)
                     })
                     .ok_or_else(|| format!("Template \"{template_ref}\" not found."))?;
-
-                let tpl = extract_template(tpl_note).unwrap();
                 let rendered = render_template(&tpl, &inputs, None)?;
                 let target_id = normalize_note_id(override_note_id.unwrap_or(&rendered.id));
 

@@ -104,6 +104,16 @@ impl LumenClient {
         }
     }
 
+    pub fn try_new(config: Config) -> Result<Self, String> {
+        config.validate_transport_security()?;
+        let http_client = build_http_client(config.upstream_proxy_url.as_deref())?;
+        Ok(Self {
+            config,
+            keys: None,
+            http_client: Ok(http_client),
+        })
+    }
+
     pub fn with_cached_keys(config: Config, keys: Option<MasterKeys>) -> Self {
         let http_client = build_http_client(config.upstream_proxy_url.as_deref());
         Self {
@@ -133,6 +143,7 @@ impl LumenClient {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value, String> {
+        self.config.validate_transport_security()?;
         let client = self.http_client.as_ref().map_err(Clone::clone)?;
         let url = self.url(path);
         let serialized = body.map(|v| serde_json::to_string(v).unwrap_or_default());

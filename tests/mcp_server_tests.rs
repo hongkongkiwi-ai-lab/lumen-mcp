@@ -283,4 +283,78 @@ async fn mcp_server_end_to_end_tools_and_resources() {
         .as_str()
         .unwrap()
         .contains("# Beta"));
+
+    // Unknown resource returns -32002
+    let unknown_res = server
+        .handle_request(JsonRpcRequest {
+            jsonrpc: Some("2.0".to_string()),
+            id: Some(json!(12)),
+            method: "resources/read".to_string(),
+            params: Some(json!({ "uri": "lumen://does-not-exist" })),
+        })
+        .await
+        .unwrap();
+    assert_eq!(unknown_res.error.unwrap().code, -32002);
+}
+
+#[tokio::test]
+async fn uselumen_jsonrpc_validation_and_complete_tool_annotations() {
+    let (server, _) = make_test_server();
+
+    // Missing jsonrpc version -> -32600
+    let missing_ver = server
+        .handle_request(JsonRpcRequest {
+            jsonrpc: None,
+            id: Some(json!(1)),
+            method: "ping".to_string(),
+            params: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(missing_ver.error.unwrap().code, -32600);
+
+    // Wrong jsonrpc version -> -32600
+    let wrong_ver = server
+        .handle_request(JsonRpcRequest {
+            jsonrpc: Some("1.0".to_string()),
+            id: Some(json!(2)),
+            method: "ping".to_string(),
+            params: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(wrong_ver.error.unwrap().code, -32600);
+
+    // Every tool exposes all 4 ToolAnnotations fields
+    let tools_resp = server
+        .handle_request(JsonRpcRequest {
+            jsonrpc: Some("2.0".to_string()),
+            id: Some(json!(3)),
+            method: "tools/list".to_string(),
+            params: None,
+        })
+        .await
+        .unwrap();
+    let tools = tools_resp.result.unwrap()["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(tools.len(), 23);
+    for tool in &tools {
+        let name = tool["name"].as_str().unwrap();
+        let ann = tool
+            .get("annotations")
+            .unwrap_or_else(|| panic!("tool {name} missing annotations"));
+        for key in [
+            "readOnlyHint",
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+        ] {
+            assert!(
+                ann.get(key).and_then(Value::as_bool).is_some(),
+                "tool {name} missing boolean annotation {key}"
+            );
+        }
+    }
 }
