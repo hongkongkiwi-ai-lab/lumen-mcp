@@ -1,5 +1,10 @@
 //! Native async HTTP client with optional explicit upstream proxy support.
 
+use std::time::Duration;
+
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
     pub status: u16,
@@ -21,13 +26,20 @@ impl HttpResponse {
 /// `UPSTREAM_PROXY_URL` via `reqwest::Proxy::all(...)` in addition to standard
 /// `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` environment variables.
 pub fn build_http_client(upstream_proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
-    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let builder = reqwest::Client::builder()
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .timeout(HTTP_REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
     let mut builder = crate::proxy::apply_proxy(builder)
         .map_err(|e| format!("Proxy configuration error: {e}"))?;
 
     if let Some(proxy_url) = upstream_proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
-        let proxy = reqwest::Proxy::all(proxy_url)
-            .map_err(|e| format!("Invalid upstream proxy URL \"{proxy_url}\": {e}"))?;
+        let proxy = reqwest::Proxy::all(proxy_url).map_err(|e| {
+            format!(
+                "Invalid upstream proxy URL \"{}\": {e}",
+                crate::proxy::redact_proxy_url(proxy_url)
+            )
+        })?;
         builder = builder.proxy(proxy);
     }
 

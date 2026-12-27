@@ -105,6 +105,45 @@ impl Config {
     pub fn has_secret(&self) -> bool {
         non_empty(&self.recovery_key).is_some() || non_empty(&self.passphrase).is_some()
     }
+
+    pub fn has_cf_auth_secrets(&self) -> bool {
+        non_empty(&self.cf_access_client_secret).is_some()
+            || non_empty(&self.cf_authorization).is_some()
+            || non_empty(&self.cf_access_jwt).is_some()
+    }
+
+    /// Enforce HTTPS on `lumen_url` whenever Cloudflare Access credentials are
+    /// configured, except for loopback hosts (`localhost`, `127.0.0.1`, `::1`).
+    pub fn validate_transport_security(&self) -> Result<(), String> {
+        if !self.has_cf_auth_secrets() {
+            return Ok(());
+        }
+        let url_str = self.normalized_url();
+        let parsed = reqwest::Url::parse(&url_str)
+            .map_err(|e| format!("Invalid LUMEN_URL \"{url_str}\": {e}"))?;
+        match parsed.scheme() {
+            "https" => Ok(()),
+            "http" => {
+                let is_loopback = parsed.host_str().is_some_and(|host| {
+                    let bare = host.trim_start_matches('[').trim_end_matches(']');
+                    bare.eq_ignore_ascii_case("localhost")
+                        || bare
+                            .parse::<std::net::IpAddr>()
+                            .is_ok_and(|ip| ip.is_loopback())
+                });
+                if is_loopback {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "Refusing to send Cloudflare Access credentials over plaintext HTTP to \"{url_str}\"; use https:// (plaintext http:// is only allowed for loopback hosts localhost, 127.0.0.1, or ::1)."
+                    ))
+                }
+            }
+            other => Err(format!(
+                "Unsupported LUMEN_URL scheme \"{other}\" when Cloudflare Access credentials are configured; use https://."
+            )),
+        }
+    }
 }
 
 pub fn non_empty(opt: &Option<String>) -> Option<&str> {

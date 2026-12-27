@@ -7,7 +7,7 @@ use lumen_mcp::crypto::{
     CHECK_LABEL, CHECK_TEXT, PASS_LABEL, RECOVERY_LABEL,
 };
 use lumen_mcp::http::build_http_client;
-use lumen_mcp::mcp::handle_jsonrpc;
+use lumen_mcp::mcp::{handle_jsonrpc, read_bounded_line, BoundedReadError};
 use lumen_mcp::notes::{
     append_task, clean_tags, delete_task_line, make_info, make_links, make_preview, parse_tasks,
     update_task_line,
@@ -252,4 +252,223 @@ fn upstream_proxy_url_support_both_backends() {
         Some("https://notes.example.com")
     );
     assert!(GitHubVaultClient::new(cfg_bad).is_err());
+}
+
+#[test]
+fn proxy_errors_redact_credentials_both_backends() {
+    let bad_proxy = "badscheme://alice:topsecretpass@127.0.0.1:notaport";
+    let err = build_http_client(Some(bad_proxy)).unwrap_err();
+    assert!(
+        !err.contains("topsecretpass"),
+        "E2EE proxy error leaked credentials: {err}"
+    );
+
+    let cfg = VaultConfig::from_params(
+        Some("ghp_test"),
+        Some("owner/repo"),
+        "main",
+        "",
+        None,
+        30,
+        Some(bad_proxy),
+    )
+    .unwrap();
+    let err = GitHubVaultClient::new(cfg)
+        .err()
+        .expect("expected GitHubVaultClient proxy error");
+    assert!(
+        !err.contains("topsecretpass"),
+        "GitHubVaultClient proxy error leaked credentials: {err}"
+    );
+}
+
+#[test]
+fn cf_access_secrets_require_https_except_loopback() {
+    let make_cfg =
+        |url: &str, secret: Option<&str>, jwt: Option<&str>, auth: Option<&str>| Config {
+            lumen_url: url.to_string(),
+            recovery_key: None,
+            passphrase: None,
+            cf_access_client_id: secret.map(|_| "id".to_string()),
+            cf_access_client_secret: secret.map(ToString::to_string),
+            cf_access_jwt: jwt.map(ToString::to_string),
+            cf_authorization: auth.map(ToString::to_string),
+            upstream_proxy_url: None,
+        };
+
+    // Plaintext HTTP without CF Access secrets is allowed
+    assert!(make_cfg("http://notes.internal", None, None, None)
+        .validate_transport_security()
+        .is_ok());
+
+    // HTTPS with CF Access secrets is allowed
+    assert!(
+        make_cfg("https://notes.example.com", Some("sec"), None, None)
+            .validate_transport_security()
+            .is_ok()
+    );
+
+    // Loopback HTTP with CF Access secrets is allowed
+    for loopback in [
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        "http://[::1]:8080",
+    ] {
+        assert!(
+            make_cfg(loopback, Some("sec"), None, None)
+                .validate_transport_security()
+                .is_ok(),
+            "loopback URL should be allowed: {loopback}"
+        );
+    }
+
+    // Non-loopback plaintext HTTP with any CF Access secret must fail
+    for cfg in [
+        make_cfg("http://notes.example.com", Some("sec"), None, None),
+        make_cfg("http://notes.example.com", None, Some("jwt-token"), None),
+        make_cfg("http://notes.example.com", None, None, Some("cf-cookie")),
+        make_cfg("http://localhost.evil.com", Some("sec"), None, None),
+    ] {
+        let err = cfg.validate_transport_security().unwrap_err();
+        assert!(
+            err.contains("https://"),
+            "expected HTTPS error message, got: {err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn bounded_stdio_line_reads_cap_oversized_lines_and_recover() {
+    use tokio::io::BufReader;
+
+    let input = b"first line\r\nthis-line-is-way-too-long-for-the-cap\nthird line";
+    let mut reader = BufReader::new(&input[..]);
+
+    let l1 = read_bounded_line(&mut reader, 16).await.unwrap();
+    assert_eq!(l1.as_deref(), Some("first line"));
+
+    let err = read_bounded_line(&mut reader, 16).await.unwrap_err();
+    assert!(matches!(
+        err,
+        BoundedReadError::LineTooLong { max_bytes: 16 }
+    ));
+
+    // Next line after draining oversized line is still read cleanly
+    let l3 = read_bounded_line(&mut reader, 16).await.unwrap();
+    assert_eq!(l3.as_deref(), Some("third line"));
+
+    let eof = read_bounded_line(&mut reader, 16).await.unwrap();
+    assert_eq!(eof, None);
+}
+
+#[tokio::test]
+async fn e2ee_jsonrpc_edge_cases_and_tool_annotations() {
+    let cfg = Config {
+        lumen_url: DEFAULT_LUMEN_URL.to_string(),
+        recovery_key: None,
+        passphrase: None,
+        cf_access_client_id: None,
+        cf_access_client_secret: None,
+        cf_access_jwt: None,
+        cf_authorization: None,
+        upstream_proxy_url: None,
+    };
+
+    // Wrong jsonrpc version -> -32600
+    let wrong_ver: Value = serde_json::from_str(
+        &handle_jsonrpc(&cfg, r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(wrong_ver["error"]["code"], -32600);
+    assert_eq!(wrong_ver["id"], 1);
+
+    // Missing jsonrpc field -> -32600
+    let missing_ver: Value = serde_json::from_str(
+        &handle_jsonrpc(&cfg, r#"{"id":2,"method":"ping"}"#)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(missing_ver["error"]["code"], -32600);
+
+    // Empty batch -> -32600
+    let empty_batch: Value =
+        serde_json::from_str(&handle_jsonrpc(&cfg, "[]").await.unwrap()).unwrap();
+    assert_eq!(empty_batch["error"]["code"], -32600);
+
+    // resources/templates/list -> returns template list
+    let templates: Value = serde_json::from_str(
+        &handle_jsonrpc(
+            &cfg,
+            r#"{"jsonrpc":"2.0","id":3,"method":"resources/templates/list"}"#,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let tpl_arr = templates["result"]["resourceTemplates"].as_array().unwrap();
+    assert_eq!(tpl_arr.len(), 1);
+    assert_eq!(tpl_arr[0]["uriTemplate"], "lumen://notes/{id}");
+
+    // resources/read unknown URI -> -32002
+    let not_found: Value = serde_json::from_str(
+        &handle_jsonrpc(
+            &cfg,
+            r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"lumen://unknown"}}"#,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(not_found["error"]["code"], -32002);
+
+    // Notification without id -> suppressed (None)
+    assert!(handle_jsonrpc(
+        &cfg,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+    )
+    .await
+    .is_none());
+
+    // Method starting with notifications/ WITH an id -> NOT suppressed (returns -32601)
+    let notif_with_id: Value = serde_json::from_str(
+        &handle_jsonrpc(
+            &cfg,
+            r#"{"jsonrpc":"2.0","id":5,"method":"notifications/initialized"}"#,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(notif_with_id["id"], 5);
+    assert_eq!(notif_with_id["error"]["code"], -32601);
+
+    // All tools expose complete ToolAnnotations
+    let tools_resp: Value = serde_json::from_str(
+        &handle_jsonrpc(&cfg, r#"{"jsonrpc":"2.0","id":6,"method":"tools/list"}"#)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let tools = tools_resp["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 25);
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let ann = tool
+            .get("annotations")
+            .unwrap_or_else(|| panic!("tool {name} missing annotations"));
+        for key in [
+            "readOnlyHint",
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+        ] {
+            assert!(
+                ann.get(key).and_then(Value::as_bool).is_some(),
+                "tool {name} missing boolean annotation {key}"
+            );
+        }
+    }
 }
