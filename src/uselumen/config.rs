@@ -95,9 +95,15 @@ pub fn parse_repo_slug(slug: &str) -> Result<(String, String), String> {
         .or_else(|| cleaned.strip_prefix("HTTP://GITHUB.COM/"))
     {
         cleaned = rest.to_string();
-    } else if cleaned.to_ascii_lowercase().starts_with("https://github.com/") {
+    } else if cleaned
+        .to_ascii_lowercase()
+        .starts_with("https://github.com/")
+    {
         cleaned = cleaned["https://github.com/".len()..].to_string();
-    } else if cleaned.to_ascii_lowercase().starts_with("http://github.com/") {
+    } else if cleaned
+        .to_ascii_lowercase()
+        .starts_with("http://github.com/")
+    {
         cleaned = cleaned["http://github.com/".len()..].to_string();
     }
 

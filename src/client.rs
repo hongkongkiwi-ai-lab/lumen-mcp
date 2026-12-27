@@ -2,8 +2,8 @@
 
 use crate::config::Config;
 use crate::crypto::{
-    body_label, file_meta_label, folder_label, is_ciphertext, preview_label,
-    title_label, KeyringData, MasterKeys, SETTINGS_LABEL,
+    body_label, file_meta_label, folder_label, is_ciphertext, preview_label, title_label,
+    KeyringData, MasterKeys, SETTINGS_LABEL,
 };
 use crate::http::{build_http_client, http_request_with_client, HttpResponse};
 use crate::notes::{clean_tags, clean_title, new_id};
@@ -137,7 +137,8 @@ impl LumenClient {
         let url = self.url(path);
         let serialized = body.map(|v| serde_json::to_string(v).unwrap_or_default());
         let headers = self.base_headers(serialized.is_some());
-        let res = http_request_with_client(client, method, &url, &headers, serialized.as_deref()).await?;
+        let res =
+            http_request_with_client(client, method, &url, &headers, serialized.as_deref()).await?;
         parse_api_response(res)
     }
 
@@ -146,9 +147,9 @@ impl LumenClient {
             let val = self.request_json("GET", "/api/keyring", None).await?;
             let env: KeyringEnvelope = serde_json::from_value(val)
                 .map_err(|e| format!("Invalid keyring response: {e}"))?;
-            let stored = env.keyring.ok_or_else(|| {
-                "Lumen server has no E2EE keyring initialized yet.".to_string()
-            })?;
+            let stored = env
+                .keyring
+                .ok_or_else(|| "Lumen server has no E2EE keyring initialized yet.".to_string())?;
             let _ = stored.id;
             let master = MasterKeys::from_keyring(
                 &stored.data,
@@ -219,7 +220,9 @@ impl LumenClient {
         let mut out = Vec::new();
         for chunk in ids.chunks(90) {
             let body = json!({ "ids": chunk });
-            let raw = self.request_json("POST", "/api/notes/batch", Some(&body)).await?;
+            let raw = self
+                .request_json("POST", "/api/notes/batch", Some(&body))
+                .await?;
             if let Some(arr) = raw.get("notes").and_then(Value::as_array) {
                 for n in arr {
                     if let Ok(opened) = open_note(&keys, n) {
@@ -267,7 +270,9 @@ impl LumenClient {
             payload["folder_id"] = Value::String(fid.to_string());
         }
 
-        let raw = self.request_json("POST", "/api/notes", Some(&payload)).await?;
+        let raw = self
+            .request_json("POST", "/api/notes", Some(&payload))
+            .await?;
         Ok(open_note_meta(&keys, &raw))
     }
 
@@ -292,7 +297,10 @@ impl LumenClient {
         }
         if let Some(t) = title {
             let ct = clean_title(t);
-            sealed.insert("t".to_string(), Value::String(keys.seal_small(&ct, &title_label(id))?));
+            sealed.insert(
+                "t".to_string(),
+                Value::String(keys.seal_small(&ct, &title_label(id))?),
+            );
         }
         if let Some(tg) = tags {
             let ctg = clean_tags(tg);
@@ -315,7 +323,11 @@ impl LumenClient {
         }
 
         let raw = self
-            .request_json("PATCH", &format!("/api/notes/{}", encode_seg(id)), Some(&payload))
+            .request_json(
+                "PATCH",
+                &format!("/api/notes/{}", encode_seg(id)),
+                Some(&payload),
+            )
             .await?;
         Ok(open_note_meta(&keys, &raw))
     }
@@ -323,7 +335,11 @@ impl LumenClient {
     pub async fn trash_note(&mut self, id: &str) -> Result<DecryptedNoteMeta, String> {
         let keys = self.ensure_keys().await?.clone();
         let raw = self
-            .request_json("POST", &format!("/api/notes/{}/trash", encode_seg(id)), Some(&json!({})))
+            .request_json(
+                "POST",
+                &format!("/api/notes/{}/trash", encode_seg(id)),
+                Some(&json!({})),
+            )
             .await?;
         Ok(open_note_meta(&keys, &raw))
     }
@@ -331,7 +347,11 @@ impl LumenClient {
     pub async fn restore_note(&mut self, id: &str) -> Result<DecryptedNoteMeta, String> {
         let keys = self.ensure_keys().await?.clone();
         let raw = self
-            .request_json("POST", &format!("/api/notes/{}/restore", encode_seg(id)), Some(&json!({})))
+            .request_json(
+                "POST",
+                &format!("/api/notes/{}/restore", encode_seg(id)),
+                Some(&json!({})),
+            )
             .await?;
         Ok(open_note_meta(&keys, &raw))
     }
@@ -349,7 +369,11 @@ impl LumenClient {
     pub async fn list_versions(&mut self, id: &str) -> Result<Vec<Value>, String> {
         let keys = self.ensure_keys().await?.clone();
         let raw = self
-            .request_json("GET", &format!("/api/notes/{}/versions", encode_seg(id)), None)
+            .request_json(
+                "GET",
+                &format!("/api/notes/{}/versions", encode_seg(id)),
+                None,
+            )
             .await?;
         let versions = raw
             .get("versions")
@@ -359,11 +383,17 @@ impl LumenClient {
                     .map(|v| {
                         let enc = v.get("enc").and_then(Value::as_bool).unwrap_or(false);
                         let title = if enc {
-                            let s = v.get("sealed").and_then(|x| x.get("t")).and_then(Value::as_str);
+                            let s = v
+                                .get("sealed")
+                                .and_then(|x| x.get("t"))
+                                .and_then(Value::as_str);
                             keys.open_small(s, &title_label(id))
                                 .unwrap_or_else(|| "Unreadable title".to_string())
                         } else {
-                            v.get("title").and_then(Value::as_str).unwrap_or("").to_string()
+                            v.get("title")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string()
                         };
                         json!({
                             "id": v.get("id"),
@@ -392,7 +422,10 @@ impl LumenClient {
         let enc = raw.get("enc").and_then(Value::as_bool).unwrap_or(false);
         let content = raw.get("content").and_then(Value::as_str).unwrap_or("");
         let (title, body) = if enc {
-            let t_ct = raw.get("sealed").and_then(|x| x.get("t")).and_then(Value::as_str);
+            let t_ct = raw
+                .get("sealed")
+                .and_then(|x| x.get("t"))
+                .and_then(Value::as_str);
             let t = keys
                 .open_small(t_ct, &title_label(note_id))
                 .unwrap_or_else(|| "Unreadable title".to_string());
@@ -400,7 +433,10 @@ impl LumenClient {
             (t, b)
         } else {
             (
-                raw.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+                raw.get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 content.to_string(),
             )
         };
@@ -430,7 +466,9 @@ impl LumenClient {
             "parent_id": parent_id,
             "sort": sort.unwrap_or(0),
         });
-        let raw = self.request_json("POST", "/api/folders", Some(&payload)).await?;
+        let raw = self
+            .request_json("POST", "/api/folders", Some(&payload))
+            .await?;
         Ok(open_folder(&keys, &raw))
     }
 
@@ -456,7 +494,11 @@ impl LumenClient {
             payload["sort"] = json!(s);
         }
         let raw = self
-            .request_json("PATCH", &format!("/api/folders/{}", encode_seg(id)), Some(&payload))
+            .request_json(
+                "PATCH",
+                &format!("/api/folders/{}", encode_seg(id)),
+                Some(&payload),
+            )
             .await?;
         Ok(open_folder(&keys, &raw))
     }
@@ -475,26 +517,48 @@ impl LumenClient {
             .map(|arr| {
                 arr.iter()
                     .map(|f| {
-                        let id = f.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                        let id = f
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
                         let enc = f.get("enc").and_then(Value::as_bool).unwrap_or(false);
                         let (name, mime) = if enc {
                             let s = f.get("sealed").and_then(Value::as_str);
                             if let Some(pt) = keys.open_small(s, &file_meta_label(&id)) {
                                 if let Ok(v) = serde_json::from_str::<Value>(&pt) {
                                     (
-                                        v.get("name").and_then(Value::as_str).unwrap_or("Encrypted file").to_string(),
-                                        v.get("mime").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string(),
+                                        v.get("name")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("Encrypted file")
+                                            .to_string(),
+                                        v.get("mime")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("application/octet-stream")
+                                            .to_string(),
                                     )
                                 } else {
-                                    ("Encrypted file".to_string(), "application/octet-stream".to_string())
+                                    (
+                                        "Encrypted file".to_string(),
+                                        "application/octet-stream".to_string(),
+                                    )
                                 }
                             } else {
-                                ("Encrypted file".to_string(), "application/octet-stream".to_string())
+                                (
+                                    "Encrypted file".to_string(),
+                                    "application/octet-stream".to_string(),
+                                )
                             }
                         } else {
                             (
-                                f.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
-                                f.get("mime").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string(),
+                                f.get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                f.get("mime")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("application/octet-stream")
+                                    .to_string(),
                             )
                         };
                         DecryptedFileInfo {
@@ -521,11 +585,15 @@ impl LumenClient {
         let keys = self.ensure_keys().await?.clone();
         let raw = self.request_json("GET", "/api/settings", None).await?;
         let settings = raw.get("settings").cloned().unwrap_or(Value::Null);
-        let enc = settings.get("enc").and_then(Value::as_bool).unwrap_or(false);
+        let enc = settings
+            .get("enc")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         if let Some(data) = settings.get("data").and_then(Value::as_str) {
             if enc && is_ciphertext(data) {
                 let pt = keys.decrypt_text(data, SETTINGS_LABEL)?;
-                return serde_json::from_str(&pt).map_err(|e| format!("Invalid settings JSON: {e}"));
+                return serde_json::from_str(&pt)
+                    .map_err(|e| format!("Invalid settings JSON: {e}"));
             }
             return serde_json::from_str(data).map_err(|e| format!("Invalid settings JSON: {e}"));
         }
@@ -536,8 +604,12 @@ impl LumenClient {
         let keys = self.ensure_keys().await?.clone();
         let s = serde_json::to_string(data).map_err(|e| e.to_string())?;
         let sealed = keys.seal_small(&s, SETTINGS_LABEL)?;
-        self.request_json("PUT", "/api/settings", Some(&json!({ "enc": true, "data": sealed })))
-            .await
+        self.request_json(
+            "PUT",
+            "/api/settings",
+            Some(&json!({ "enc": true, "data": sealed })),
+        )
+        .await
     }
 }
 
@@ -579,18 +651,28 @@ fn parse_api_response(res: HttpResponse) -> Result<Value, String> {
 }
 
 fn open_folder(keys: &MasterKeys, raw: &Value) -> DecryptedFolder {
-    let id = raw.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let id = raw
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let enc = raw.get("enc").and_then(Value::as_bool).unwrap_or(false);
     let name = if enc {
         let ct = raw.get("sealed").and_then(Value::as_str);
         keys.open_small(ct, &folder_label(&id))
             .unwrap_or_else(|| "Locked folder".to_string())
     } else {
-        raw.get("name").and_then(Value::as_str).unwrap_or("").to_string()
+        raw.get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
     };
     DecryptedFolder {
         id,
-        parent_id: raw.get("parent_id").and_then(Value::as_str).map(str::to_string),
+        parent_id: raw
+            .get("parent_id")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         name,
         sort: raw.get("sort").and_then(Value::as_i64).unwrap_or(0),
         created_at: raw.get("created_at").and_then(Value::as_i64).unwrap_or(0),
@@ -600,7 +682,11 @@ fn open_folder(keys: &MasterKeys, raw: &Value) -> DecryptedFolder {
 }
 
 fn open_note_meta(keys: &MasterKeys, raw: &Value) -> DecryptedNoteMeta {
-    let id = raw.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let id = raw
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let enc = raw.get("enc").and_then(Value::as_bool).unwrap_or(false);
     let (title, tags, excerpt, info, links) = if enc {
         let sealed = raw.get("sealed");
@@ -612,35 +698,61 @@ fn open_note_meta(keys: &MasterKeys, raw: &Value) -> DecryptedNoteMeta {
             .unwrap_or_else(|| "Unreadable title".to_string());
         let tags = keys.open_sealed_tags(g_ct, &id);
         let preview = keys.open_preview(p_ct, &id);
-        let excerpt = preview.get("e").and_then(Value::as_str).unwrap_or("").to_string();
+        let excerpt = preview
+            .get("e")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let info = preview
             .get("i")
             .and_then(Value::as_str)
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_else(|| json!({}));
-        let links = preview.get("l").cloned().unwrap_or_else(|| json!({ "n": [], "w": [] }));
+        let links = preview
+            .get("l")
+            .cloned()
+            .unwrap_or_else(|| json!({ "n": [], "w": [] }));
         (title, tags, excerpt, info, links)
     } else {
-        let title = raw.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+        let title = raw
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let tags = raw
             .get("tags")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default();
-        let excerpt = raw.get("excerpt").and_then(Value::as_str).unwrap_or("").to_string();
+        let excerpt = raw
+            .get("excerpt")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let info = raw.get("info").cloned().unwrap_or_else(|| json!({}));
         (title, tags, excerpt, info, json!({ "n": [], "w": [] }))
     };
 
     DecryptedNoteMeta {
         id,
-        folder_id: raw.get("folder_id").and_then(Value::as_str).map(str::to_string),
+        folder_id: raw
+            .get("folder_id")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         title,
         tags,
         excerpt,
         info,
         links,
-        pinned: raw.get("pinned").and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0))).unwrap_or(false),
+        pinned: raw
+            .get("pinned")
+            .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
+            .unwrap_or(false),
         version: raw.get("version").and_then(Value::as_i64).unwrap_or(1),
         created_at: raw.get("created_at").and_then(Value::as_i64).unwrap_or(0),
         updated_at: raw.get("updated_at").and_then(Value::as_i64).unwrap_or(0),
@@ -658,13 +770,19 @@ fn open_note(keys: &MasterKeys, raw: &Value) -> Result<DecryptedNote, String> {
         raw_content.to_string()
     };
     let preview = if meta.enc {
-        let p_ct = raw.get("sealed").and_then(|s| s.get("p")).and_then(Value::as_str);
+        let p_ct = raw
+            .get("sealed")
+            .and_then(|s| s.get("p"))
+            .and_then(Value::as_str);
         keys.open_preview(p_ct, &meta.id)
     } else {
         crate::notes::make_preview(&content)
     };
     let _ = preview_label;
-    let links = preview.get("l").cloned().unwrap_or_else(|| crate::notes::make_links(&content));
+    let links = preview
+        .get("l")
+        .cloned()
+        .unwrap_or_else(|| crate::notes::make_links(&content));
 
     Ok(DecryptedNote {
         id: meta.id,

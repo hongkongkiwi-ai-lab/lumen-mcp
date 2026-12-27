@@ -85,8 +85,10 @@ impl MasterKeys {
 
         // Try recovery key first (<1ms)
         if let Some(rk) = recovery_key.map(str::trim).filter(|s| !s.is_empty()) {
-            let raw = parse_recovery_key(rk)
-                .ok_or_else(|| "Invalid LUMEN_RECOVERY_KEY format (expected 52 Crockford base32 characters)".to_string())?;
+            let raw = parse_recovery_key(rk).ok_or_else(|| {
+                "Invalid LUMEN_RECOVERY_KEY format (expected 52 Crockford base32 characters)"
+                    .to_string()
+            })?;
             master = Some(
                 unwrap_key(&data.recovery, &raw, RECOVERY_LABEL)
                     .map_err(|_| "Recovery key did not match the Lumen keyring".to_string())?,

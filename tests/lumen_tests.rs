@@ -140,18 +140,18 @@ fn expands_embeds_recursively_without_infinite_loops() {
     notes.insert("root".to_string(), "Intro\n![[child]]".to_string());
     notes.insert("child".to_string(), "Child body\n![[root]]".to_string());
 
-    let expanded = inline_note_embeds(
-        notes.get("root").unwrap(),
-        &|id| notes.get(id).cloned(),
-        3,
-    );
+    let expanded = inline_note_embeds(notes.get("root").unwrap(), &|id| notes.get(id).cloned(), 3);
     assert!(expanded.contains("> Child body"));
 }
 
 #[test]
 fn supports_full_task_lifecycle_mutations() {
     let base = "# Tasks\n\n## Todo\n- [ ] Write docs\n";
-    let added = append_task_to_content(base, "- [ ] !!1 Deploy MCP #ops [[2026-12-24]]", Some("Todo"));
+    let added = append_task_to_content(
+        base,
+        "- [ ] !!1 Deploy MCP #ops [[2026-12-24]]",
+        Some("Todo"),
+    );
     assert!(added.contains("- [ ] !!1 Deploy MCP #ops [[2026-12-24]]"));
 
     let parsed = parse_note("list", &added);
@@ -190,13 +190,16 @@ fn searches_notes_and_tasks_with_lumen_query_syntax() {
     let all_tasks: Vec<TaskWithNote> = notes
         .iter()
         .flat_map(|note| {
-            note.tasks.iter().enumerate().map(|(idx, task)| TaskWithNote {
-                task: task.clone(),
-                note_id: note.id.clone(),
-                note_type: note.note_type,
-                note_display_name: note.display_name.clone(),
-                task_index: idx,
-            })
+            note.tasks
+                .iter()
+                .enumerate()
+                .map(|(idx, task)| TaskWithNote {
+                    task: task.clone(),
+                    note_id: note.id.clone(),
+                    note_type: note.note_type,
+                    note_display_name: note.display_name.clone(),
+                    task_index: idx,
+                })
         })
         .collect();
 

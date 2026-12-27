@@ -9,7 +9,9 @@ use crate::uselumen::lumen::frontmatter::{
 use crate::uselumen::lumen::markdown::{
     extract_footnotes, get_footnote_content, inline_note_embeds, update_tag, update_wikilinks,
 };
-use crate::uselumen::lumen::note_id::{generate_note_id, normalize_note_id, validate_attachment_path};
+use crate::uselumen::lumen::note_id::{
+    generate_note_id, normalize_note_id, validate_attachment_path,
+};
 use crate::uselumen::lumen::schema::{
     Note, NoteSummary, NoteType, NotesByType, Task, TaskWithNote, VaultStats,
 };
@@ -342,11 +344,16 @@ impl<V: VaultBackend> LumenMcpServer<V> {
             "tools/list" => ok_response(id, json!({ "tools": Self::tool_definitions() })),
             "tools/call" => {
                 let name = get_str(&params, "name").unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
                 let result = self.call_tool(name, &args).await;
                 ok_response(id, result)
             }
-            "resources/list" => ok_response(id, json!({ "resources": Self::resource_definitions() })),
+            "resources/list" => {
+                ok_response(id, json!({ "resources": Self::resource_definitions() }))
+            }
             "resources/templates/list" => ok_response(
                 id,
                 json!({ "resourceTemplates": Self::resource_template_definitions() }),
@@ -365,7 +372,8 @@ impl<V: VaultBackend> LumenMcpServer<V> {
     }
 
     fn handle_initialize(&self, id: Value, params: &Value) -> JsonRpcResponse {
-        let requested = get_str(params, "protocolVersion").unwrap_or(SUPPORTED_PROTOCOL_VERSIONS[0]);
+        let requested =
+            get_str(params, "protocolVersion").unwrap_or(SUPPORTED_PROTOCOL_VERSIONS[0]);
         let negotiated = if SUPPORTED_PROTOCOL_VERSIONS.contains(&requested) {
             requested
         } else {
@@ -442,8 +450,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
 
         if uri == "lumen://stats" {
             let data = self.vault.load_vault(false).await?;
-            let stats =
-                compute_vault_stats(&data.notes, &data.notes_by_id, data.attachments.len());
+            let stats = compute_vault_stats(&data.notes, &data.notes_by_id, data.attachments.len());
             let mut obj = serde_json::to_value(&stats).unwrap_or_else(|_| json!({}));
             if let Some(m) = obj.as_object_mut() {
                 m.insert("lumenUrl".to_string(), json!(lumen_url));
@@ -934,8 +941,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     .skip(offset)
                     .take(limit)
                     .map(|note| {
-                        let mut v =
-                            serde_json::to_value(to_note_summary(note, lumen_url)).unwrap();
+                        let mut v = serde_json::to_value(to_note_summary(note, lumen_url)).unwrap();
                         if include_content {
                             if let Some(m) = v.as_object_mut() {
                                 m.insert("content".to_string(), json!(note.content));
@@ -1109,10 +1115,12 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                         format!("{c}{sep}{}", existing.content)
                     }
                     "patch" => {
-                        let find = get_str(args, "find")
-                            .ok_or_else(|| "Mode 'patch' requires both find and replace.".to_string())?;
-                        let replace = get_str(args, "replace")
-                            .ok_or_else(|| "Mode 'patch' requires both find and replace.".to_string())?;
+                        let find = get_str(args, "find").ok_or_else(|| {
+                            "Mode 'patch' requires both find and replace.".to_string()
+                        })?;
+                        let replace = get_str(args, "replace").ok_or_else(|| {
+                            "Mode 'patch' requires both find and replace.".to_string()
+                        })?;
                         let replace_all = get_bool(args, "replaceAll").unwrap_or(false);
                         if !existing.content.contains(find) {
                             return Err(format!("Target text not found in note \"{note_id}\"."));
@@ -1870,7 +1878,9 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(ToString::to_string)
-                    .unwrap_or_else(|| format!("Create note {target_id} from template \"{}\"", tpl.name));
+                    .unwrap_or_else(|| {
+                        format!("Create note {target_id} from template \"{}\"", tpl.name)
+                    });
 
                 let result = self
                     .vault
@@ -1928,8 +1938,9 @@ impl<V: VaultBackend> LumenMcpServer<V> {
                     .ok_or_else(|| format!("Note \"{clean_id}\" not found."))?;
 
                 if let Some(fid) = footnote_id {
-                    let content = get_footnote_content(&note.content, fid)
-                        .ok_or_else(|| format!("Footnote \"{fid}\" not found in note \"{clean_id}\"."))?;
+                    let content = get_footnote_content(&note.content, fid).ok_or_else(|| {
+                        format!("Footnote \"{fid}\" not found in note \"{clean_id}\".")
+                    })?;
                     return Ok(json!({
                         "noteId": clean_id,
                         "footnoteId": fid,

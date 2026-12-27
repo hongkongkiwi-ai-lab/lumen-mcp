@@ -7,7 +7,10 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-fn make_test_server() -> (LumenMcpServer<InMemoryVaultClient>, Arc<InMemoryVaultClient>) {
+fn make_test_server() -> (
+    LumenMcpServer<InMemoryVaultClient>,
+    Arc<InMemoryVaultClient>,
+) {
     let mut files = HashMap::new();
     files.insert(
         "alpha.md".to_string(),
@@ -38,7 +41,11 @@ fn make_test_server() -> (LumenMcpServer<InMemoryVaultClient>, Arc<InMemoryVault
     (server, vault)
 }
 
-async fn call_tool_json(server: &LumenMcpServer<InMemoryVaultClient>, name: &str, args: Value) -> Value {
+async fn call_tool_json(
+    server: &LumenMcpServer<InMemoryVaultClient>,
+    name: &str,
+    args: Value,
+) -> Value {
     let resp = server
         .handle_request(JsonRpcRequest {
             jsonrpc: Some("2.0".to_string()),
@@ -48,7 +55,11 @@ async fn call_tool_json(server: &LumenMcpServer<InMemoryVaultClient>, name: &str
         })
         .await
         .expect("response expected");
-    assert!(resp.error.is_none(), "unexpected JSON-RPC error: {:?}", resp.error);
+    assert!(
+        resp.error.is_none(),
+        "unexpected JSON-RPC error: {:?}",
+        resp.error
+    );
     let result = resp.result.unwrap();
     assert!(
         result.get("isError").and_then(|v| v.as_bool()) != Some(true),
@@ -102,7 +113,10 @@ async fn mcp_protocol_negotiation_and_listings() {
         })
         .await
         .unwrap();
-    let tools = tools_resp.result.unwrap()["tools"].as_array().unwrap().clone();
+    let tools = tools_resp.result.unwrap()["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
     assert_eq!(tools.len(), 23);
 
     // resources/list & resources/templates/list
@@ -116,7 +130,10 @@ async fn mcp_protocol_negotiation_and_listings() {
         .await
         .unwrap();
     assert_eq!(
-        res_resp.result.unwrap()["resources"].as_array().unwrap().len(),
+        res_resp.result.unwrap()["resources"]
+            .as_array()
+            .unwrap()
+            .len(),
         3
     );
 
@@ -153,7 +170,10 @@ async fn mcp_server_end_to_end_tools_and_resources() {
 
     // Resolve note embeds
     let embeds = call_tool_json(&server, "resolve_note_embeds", json!({ "id": "beta" })).await;
-    assert!(embeds["expandedContent"].as_str().unwrap().contains("> # Alpha"));
+    assert!(embeds["expandedContent"]
+        .as_str()
+        .unwrap()
+        .contains("> # Alpha"));
 
     // Footnotes
     let fn1 = call_tool_json(
@@ -175,7 +195,11 @@ async fn mcp_server_end_to_end_tools_and_resources() {
     assert_eq!(rename["newUrl"], "https://notes.example.com/notes/gamma");
     assert!(vault.has_file("gamma.md").await);
     assert!(!vault.has_file("beta.md").await);
-    assert!(vault.get_raw_file("alpha.md").await.unwrap().contains("[[gamma]]"));
+    assert!(vault
+        .get_raw_file("alpha.md")
+        .await
+        .unwrap()
+        .contains("[[gamma]]"));
 
     // Rename tag across frontmatter + inline
     let retag = call_tool_json(

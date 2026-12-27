@@ -46,11 +46,9 @@ static CLI_OVERRIDES: OnceLock<CliProxyOverrides> = OnceLock::new();
 /// prints a warning to `stderr` listing the overridden env var names and
 /// the credential-redacted CLI proxy URL.
 pub fn set_cli_overrides(proxy: Option<String>, no_proxy: Option<String>) {
-    if let Some(warning) = detect_override_warning(
-        proxy.as_deref(),
-        no_proxy.as_deref(),
-        |key| std::env::var(key).ok(),
-    ) {
+    if let Some(warning) = detect_override_warning(proxy.as_deref(), no_proxy.as_deref(), |key| {
+        std::env::var(key).ok()
+    }) {
         eprintln!("{warning}");
     }
     let _ = CLI_OVERRIDES.set(CliProxyOverrides { proxy, no_proxy });
@@ -155,11 +153,9 @@ impl ProxyConfig {
     /// Load configuration from process CLI overrides + environment variables.
     pub fn from_env() -> Self {
         let overrides = cli_overrides();
-        Self::from_sources(
-            overrides.proxy,
-            overrides.no_proxy,
-            |key| std::env::var(key).ok(),
-        )
+        Self::from_sources(overrides.proxy, overrides.no_proxy, |key| {
+            std::env::var(key).ok()
+        })
     }
 
     /// Deterministic constructor for unit tests and custom env lookups.
@@ -253,8 +249,9 @@ impl ProxyConfig {
                 builder = builder.proxy(proxy);
             }
             if let Some(url) = self.all_proxy.as_ref().or(self.socks_proxy.as_ref()) {
-                let mut proxy = reqwest::Proxy::all(url)
-                    .map_err(|e| format!("Invalid ALL/SOCKS_PROXY {}: {e}", redact_proxy_url(url)))?;
+                let mut proxy = reqwest::Proxy::all(url).map_err(|e| {
+                    format!("Invalid ALL/SOCKS_PROXY {}: {e}", redact_proxy_url(url))
+                })?;
                 if let Some(np) = no_proxy.clone() {
                     proxy = proxy.no_proxy(Some(np));
                 }
@@ -272,9 +269,7 @@ impl ProxyConfig {
 
 /// Apply the active process proxy configuration (CLI overrides + env vars) to
 /// a `reqwest::ClientBuilder`.
-pub fn apply_proxy(
-    builder: reqwest::ClientBuilder,
-) -> Result<reqwest::ClientBuilder, String> {
+pub fn apply_proxy(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, String> {
     ProxyConfig::from_env().apply(builder)
 }
 
@@ -347,12 +342,12 @@ mod tests {
     #[test]
     fn no_warning_when_only_cli_or_only_env_is_set() {
         let empty = env_map(&[]);
-        assert!(detect_override_warning(
-            Some("http://127.0.0.1:8080"),
-            None,
-            |k| empty.get(k).cloned(),
-        )
-        .is_none());
+        assert!(
+            detect_override_warning(Some("http://127.0.0.1:8080"), None, |k| empty
+                .get(k)
+                .cloned(),)
+            .is_none()
+        );
 
         let env = env_map(&[("HTTPS_PROXY", "http://127.0.0.1:8080")]);
         assert!(detect_override_warning(None, None, |k| env.get(k).cloned()).is_none());

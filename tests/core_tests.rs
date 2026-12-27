@@ -1,7 +1,9 @@
-use lumen_mcp::config::{resolve_backend, BackendChoice, Config, ResolvedBackend, DEFAULT_LUMEN_URL};
+use lumen_mcp::config::{
+    resolve_backend, BackendChoice, Config, ResolvedBackend, DEFAULT_LUMEN_URL,
+};
 use lumen_mcp::crypto::{
     b64_encode, body_label, decrypt_text, derive_passphrase_key, encrypt_text, format_recovery_key,
-    parse_recovery_key, random_bytes, title_label, wrap_key, KeyringData, KdfParams, MasterKeys,
+    parse_recovery_key, random_bytes, title_label, wrap_key, KdfParams, KeyringData, MasterKeys,
     CHECK_LABEL, CHECK_TEXT, PASS_LABEL, RECOVERY_LABEL,
 };
 use lumen_mcp::http::build_http_client;
@@ -150,9 +152,18 @@ async fn mcp_initialize_and_tools_list() {
 
 #[test]
 fn backend_choice_parsing_and_alias() {
-    assert_eq!(BackendChoice::from_str("auto").unwrap(), BackendChoice::Auto);
-    assert_eq!(BackendChoice::from_str("e2ee").unwrap(), BackendChoice::E2ee);
-    assert_eq!(BackendChoice::from_str("E2EE").unwrap(), BackendChoice::E2ee);
+    assert_eq!(
+        BackendChoice::from_str("auto").unwrap(),
+        BackendChoice::Auto
+    );
+    assert_eq!(
+        BackendChoice::from_str("e2ee").unwrap(),
+        BackendChoice::E2ee
+    );
+    assert_eq!(
+        BackendChoice::from_str("E2EE").unwrap(),
+        BackendChoice::E2ee
+    );
     assert_eq!(
         BackendChoice::from_str("uselumen").unwrap(),
         BackendChoice::Uselumen

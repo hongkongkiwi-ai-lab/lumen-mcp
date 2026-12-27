@@ -21,15 +21,20 @@ fn get_sort_direction(key: &str, direction: Option<&str>) -> SortDirection {
 
 pub fn parse_query(query: &str) -> Query {
     static QUALIFIER_RE: OnceLock<Regex> = OnceLock::new();
-    let re = QUALIFIER_RE
-        .get_or_init(|| Regex::new(r#"(?P<exclude>-)?(?P<key>[\w-]+):(?P<value>"[^"]*"|\S+)"#).unwrap());
+    let re = QUALIFIER_RE.get_or_init(|| {
+        Regex::new(r#"(?P<exclude>-)?(?P<key>[\w-]+):(?P<value>"[^"]*"|\S+)"#).unwrap()
+    });
 
     let mut sorts: Vec<Sort> = Vec::new();
     let mut filters: Vec<Filter> = Vec::new();
 
     for caps in re.captures_iter(query) {
         let exclude = caps.name("exclude").is_some();
-        let key = caps.name("key").map(|m| m.as_str()).unwrap_or("").to_string();
+        let key = caps
+            .name("key")
+            .map(|m| m.as_str())
+            .unwrap_or("")
+            .to_string();
         let raw_value = caps.name("value").map(|m| m.as_str()).unwrap_or("");
 
         if key == "sort" {
@@ -47,20 +52,18 @@ pub fn parse_query(query: &str) -> Query {
             continue;
         }
 
-        let values: Vec<String> = if raw_value.starts_with('"')
-            && raw_value.ends_with('"')
-            && raw_value.len() >= 2
-        {
-            vec![raw_value[1..raw_value.len() - 1].to_string()]
-        } else if raw_value.contains('"') {
-            vec![raw_value.to_string()]
-        } else {
-            raw_value
-                .split(',')
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-                .collect()
-        };
+        let values: Vec<String> =
+            if raw_value.starts_with('"') && raw_value.ends_with('"') && raw_value.len() >= 2 {
+                vec![raw_value[1..raw_value.len() - 1].to_string()]
+            } else if raw_value.contains('"') {
+                vec![raw_value.to_string()]
+            } else {
+                raw_value
+                    .split(',')
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+                    .collect()
+            };
 
         if !values.is_empty() {
             filters.push(Filter {
@@ -111,12 +114,16 @@ pub fn is_in_range_str(value: &str, range: &str) -> bool {
 fn test_note_filter(filter: &Filter, note: &Note) -> bool {
     let fm = &note.frontmatter;
     let matched = match filter.key.as_str() {
-        "id" => filter.values.iter().any(|v| note.id == *v),
-        "title" => filter
+        "id" => filter.values.contains(&note.id),
+        "title" => filter.values.iter().any(|v| {
+            note.title
+                .to_ascii_lowercase()
+                .contains(&v.to_ascii_lowercase())
+        }),
+        "tag" => filter
             .values
             .iter()
-            .any(|v| note.title.to_ascii_lowercase().contains(&v.to_ascii_lowercase())),
-        "tag" => filter.values.iter().any(|v| note.tags.iter().any(|t| t == v)),
+            .any(|v| note.tags.iter().any(|t| t == v)),
         "tags" => filter
             .values
             .iter()
@@ -159,10 +166,7 @@ fn test_note_filter(filter: &Filter, note: &Note) -> bool {
             let open_count = note.tasks.iter().filter(|t| !t.completed).count() as f64;
             filter.values.iter().any(|v| is_in_range_num(open_count, v))
         }
-        "type" => filter
-            .values
-            .iter()
-            .any(|v| v == note.note_type.as_str()),
+        "type" => filter.values.iter().any(|v| v == note.note_type.as_str()),
         "pinned" => {
             let pinned_str = note.pinned.to_string();
             filter
@@ -350,7 +354,13 @@ pub fn search_notes(notes: &[Note], query_string: &str) -> Vec<Note> {
                 let tags_str = note.tags.join(" ");
                 let score = fuzzy_score(
                     &query.fuzzy,
-                    &[&note.display_name, &note.id, alias_str, &tags_str, &note.content],
+                    &[
+                        &note.display_name,
+                        &note.id,
+                        alias_str,
+                        &tags_str,
+                        &note.content,
+                    ],
                 )?;
                 Some((score, note))
             })
@@ -401,10 +411,7 @@ fn test_task_filter(filter: &Filter, item: &TaskWithNote) -> bool {
             .iter()
             .any(|v| is_in_range_num(task.links.len() as f64, v)),
         "note" => filter.values.iter().any(|v| v == &item.note_id),
-        "type" => filter
-            .values
-            .iter()
-            .any(|v| v == item.note_type.as_str()),
+        "type" => filter.values.iter().any(|v| v == item.note_type.as_str()),
         "has" => filter.values.iter().any(|v| match v.as_str() {
             "date" => task.date.is_some(),
             "priority" => task.priority.is_some(),

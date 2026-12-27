@@ -214,10 +214,7 @@ impl GitHubVaultClient {
                 });
             return Err((
                 Some(status),
-                format!(
-                    "GitHub API error ({}) on {path}: {detail}",
-                    status.as_u16()
-                ),
+                format!("GitHub API error ({}) on {path}: {detail}", status.as_u16()),
             ));
         }
 
@@ -230,10 +227,7 @@ impl GitHubVaultClient {
     }
 
     async fn get_branch_ref(&self) -> Result<(String, String), String> {
-        let ref_path = format!(
-            "/git/ref/heads/{}",
-            encode_github_path(&self.config.branch)
-        );
+        let ref_path = format!("/git/ref/heads/{}", encode_github_path(&self.config.branch));
         let git_ref: GitRefResponse = self
             .gh_request(Method::GET, &ref_path, None)
             .await
@@ -314,7 +308,8 @@ impl VaultBackend for GitHubVaultClient {
             for note in &c.notes {
                 if let Ok(fp) = note_id_to_file_path(&note.id, &self.config.path_prefix) {
                     if let Some(old_sha) = c.file_shas_by_path.get(&fp) {
-                        previous_by_path_sha.insert(format!("{fp}:{old_sha}"), note.content.clone());
+                        previous_by_path_sha
+                            .insert(format!("{fp}:{old_sha}"), note.content.clone());
                     }
                 }
             }
@@ -572,7 +567,10 @@ impl VaultBackend for GitHubVaultClient {
         let _: serde_json::Value = self
             .gh_request(
                 Method::PATCH,
-                &format!("/git/refs/heads/{}", encode_github_path(&self.config.branch)),
+                &format!(
+                    "/git/refs/heads/{}",
+                    encode_github_path(&self.config.branch)
+                ),
                 Some(serde_json::json!({
                     "sha": new_commit.sha,
                     "force": false,

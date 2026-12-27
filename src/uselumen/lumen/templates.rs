@@ -12,7 +12,10 @@ pub fn extract_template(note: &Note) -> Option<Template> {
     let tpl_val = note.frontmatter.get("template")?;
     let obj = tpl_val.as_object()?;
     let name = obj.get("name")?.as_str()?.to_string();
-    let id = obj.get("id").and_then(|v| v.as_str()).map(ToString::to_string);
+    let id = obj
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string);
 
     let inputs = if let Some(inputs_obj) = obj.get("inputs").and_then(|v| v.as_object()) {
         let mut map = BTreeMap::new();
@@ -182,7 +185,8 @@ pub fn render_template_string(template_str: &str, context: &Map<String, Value>) 
 
     // Replace <%- expr %> and <%= expr %>
     static OUTPUT_TAG_RE: OnceLock<Regex> = OnceLock::new();
-    let out_re = OUTPUT_TAG_RE.get_or_init(|| Regex::new(r"(?s)<%([=-])\s*([\s\S]*?)\s*%>").unwrap());
+    let out_re =
+        OUTPUT_TAG_RE.get_or_init(|| Regex::new(r"(?s)<%([=-])\s*([\s\S]*?)\s*%>").unwrap());
 
     let step2 = out_re.replace_all(&step1, |caps: &regex::Captures| {
         let mode = caps.get(1).map(|m| m.as_str()).unwrap_or("=");

@@ -4,17 +4,14 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-pub const RESERVED_FRONTMATTER_KEYS: [&str; 5] = [
-    "pinned",
-    "gist_id",
-    "font",
-    "width",
-    "updated_at",
-];
+pub const RESERVED_FRONTMATTER_KEYS: [&str; 5] =
+    ["pinned", "gist_id", "font", "width", "updated_at"];
 
 pub fn frontmatter_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^---\n([\s\S]*?)\n---(?:\n|$)").expect("valid frontmatter regex"))
+    RE.get_or_init(|| {
+        Regex::new(r"^---\n([\s\S]*?)\n---(?:\n|$)").expect("valid frontmatter regex")
+    })
 }
 
 pub fn is_visible_frontmatter_entry(key: &str, value: &Value) -> bool {
@@ -26,10 +23,7 @@ pub fn is_visible_frontmatter_entry(key: &str, value: &Value) -> bool {
             return false;
         }
     }
-    if value.is_null() {
-        return false;
-    }
-    true
+    !value.is_null()
 }
 
 pub fn get_visible_frontmatter(frontmatter: &Frontmatter) -> Frontmatter {
@@ -126,9 +120,8 @@ fn needs_yaml_quoting(s: &str) -> bool {
         return true;
     }
     static SPECIAL_START_RE: OnceLock<Regex> = OnceLock::new();
-    let start_re = SPECIAL_START_RE.get_or_init(|| {
-        Regex::new(r##"^[\[\]{}&*!|>'"%@`,?:]|^[-?]\s|^-$|^\?$"##).unwrap()
-    });
+    let start_re = SPECIAL_START_RE
+        .get_or_init(|| Regex::new(r##"^[\[\]{}&*!|>'"%@`,?:]|^[-?]\s|^-$|^\?$"##).unwrap());
     if start_re.is_match(s) {
         return true;
     }
@@ -149,9 +142,8 @@ fn needs_yaml_quoting(s: &str) -> bool {
         return true;
     }
     static NUM_RE: OnceLock<Regex> = OnceLock::new();
-    let num_re = NUM_RE.get_or_init(|| {
-        Regex::new(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$").unwrap()
-    });
+    let num_re =
+        NUM_RE.get_or_init(|| Regex::new(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$").unwrap());
     if num_re.is_match(s) {
         return true;
     }
@@ -162,10 +154,7 @@ fn needs_yaml_quoting(s: &str) -> bool {
     }
     static ISO_DATE_RE: OnceLock<Regex> = OnceLock::new();
     let date_re = ISO_DATE_RE.get_or_init(|| Regex::new(r"^\d{4}-\d{2}-\d{2}").unwrap());
-    if date_re.is_match(s) {
-        return true;
-    }
-    false
+    date_re.is_match(s)
 }
 
 pub fn format_yaml_value(value: &Value) -> String {
@@ -262,10 +251,7 @@ pub fn update_frontmatter_value(content: &str, properties: &Frontmatter) -> Stri
         return format!("---\n{}\n---\n{remaining_body}", fm_lines.join("\n"));
     }
 
-    let entries: Vec<(&String, &Value)> = properties
-        .iter()
-        .filter(|(_, v)| !v.is_null())
-        .collect();
+    let entries: Vec<(&String, &Value)> = properties.iter().filter(|(_, v)| !v.is_null()).collect();
     if entries.is_empty() {
         return normalized;
     }

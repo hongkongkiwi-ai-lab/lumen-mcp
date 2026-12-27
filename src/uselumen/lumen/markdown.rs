@@ -165,9 +165,7 @@ fn scan_inline(text: &str) -> InlineScanResult {
                         out.wikilinks.push(InlineWikilink {
                             is_embed,
                             id: id_part.to_string(),
-                            text: text_part
-                                .filter(|t| !t.is_empty())
-                                .map(ToString::to_string),
+                            text: text_part.filter(|t| !t.is_empty()).map(ToString::to_string),
                             start,
                             end,
                         });
@@ -181,7 +179,7 @@ fn scan_inline(text: &str) -> InlineScanResult {
         // Priority !!1 / !!2 / !!3
         if bytes[i] == b'!' && i + 2 < len && bytes[i + 1] == b'!' {
             let digit = bytes[i + 2];
-            if matches!(digit, b'1' | b'2' | b'3') {
+            if matches!(digit, b'1'..=b'3') {
                 let after_ok = if i + 3 >= len {
                     true
                 } else {
@@ -250,7 +248,8 @@ fn strip_markdown_to_plain_text(content: &str) -> String {
     static LINK_RE: OnceLock<Regex> = OnceLock::new();
     let link_re = LINK_RE.get_or_init(|| Regex::new(r"!?\[([^\]]*)\]\([^)]*\)").unwrap());
     static WIKI_RE: OnceLock<Regex> = OnceLock::new();
-    let wiki_re = WIKI_RE.get_or_init(|| Regex::new(r"!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]").unwrap());
+    let wiki_re =
+        WIKI_RE.get_or_init(|| Regex::new(r"!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]").unwrap());
     static FORMATTING_RE: OnceLock<Regex> = OnceLock::new();
     let fmt_re = FORMATTING_RE.get_or_init(|| Regex::new(r"[*_`~#>]+").unwrap());
 
@@ -279,11 +278,14 @@ pub fn parse_note(id: &str, content: &str) -> Note {
     let mut tasks: Vec<Task> = Vec::new();
 
     static ATX_HEADING_RE: OnceLock<Regex> = OnceLock::new();
-    let heading_re = ATX_HEADING_RE.get_or_init(|| Regex::new(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$").unwrap());
+    let heading_re =
+        ATX_HEADING_RE.get_or_init(|| Regex::new(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$").unwrap());
     static SINGLE_LINK_RE: OnceLock<Regex> = OnceLock::new();
-    let single_link_re = SINGLE_LINK_RE.get_or_init(|| Regex::new(r"^\[([^\]]+)\]\(([^)]+)\)$").unwrap());
+    let single_link_re =
+        SINGLE_LINK_RE.get_or_init(|| Regex::new(r"^\[([^\]]+)\]\(([^)]+)\)$").unwrap());
     static TASK_LINE_RE: OnceLock<Regex> = OnceLock::new();
-    let task_re = TASK_LINE_RE.get_or_init(|| Regex::new(r"^(\s*)([-*+])\s+\[([ xX])\](?:\s+(.*))?$").unwrap());
+    let task_re = TASK_LINE_RE
+        .get_or_init(|| Regex::new(r"^(\s*)([-*+])\s+\[([ xX])\](?:\s+(.*))?$").unwrap());
     static FENCE_RE: OnceLock<Regex> = OnceLock::new();
     let fence_re = FENCE_RE.get_or_init(|| Regex::new(r"^\s{0,3}(`{3,}|~{3,})").unwrap());
 
@@ -345,7 +347,12 @@ pub fn parse_note(id: &str, content: &str) -> Note {
             let indent_len = caps.get(1).map(|m| m.as_str().len()).unwrap_or(0);
             let check_char = caps.get(3).map(|m| m.as_str()).unwrap_or(" ");
             let completed = check_char == "x" || check_char == "X";
-            let task_text = caps.get(4).map(|m| m.as_str()).unwrap_or("").trim().to_string();
+            let task_text = caps
+                .get(4)
+                .map(|m| m.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
 
             let task_scan = scan_inline(&task_text);
             let mut task_links_set = BTreeSet::new();
@@ -553,9 +560,10 @@ pub fn update_wikilinks(file_content: &str, old_id: &str, new_id: &str) -> Strin
 pub fn update_tag(file_content: &str, old_name: &str, new_name: Option<&str>) -> String {
     let escaped = regex::escape(old_name);
     // Replace inline #oldName (and nested #oldName/child) outside word characters
-    let inline_re =
-        Regex::new(&format!(r"(^|[^\p{{L}}\p{{N}}_\-/])#{escaped}(/[\p{{L}}\p{{N}}_\-/]+)?\b"))
-            .unwrap();
+    let inline_re = Regex::new(&format!(
+        r"(^|[^\p{{L}}\p{{N}}_\-/])#{escaped}(/[\p{{L}}\p{{N}}_\-/]+)?\b"
+    ))
+    .unwrap();
 
     let updated_content = inline_re
         .replace_all(file_content, |caps: &regex::Captures| {
@@ -620,8 +628,7 @@ fn footnote_def_regex() -> &'static Regex {
 }
 
 fn normalize_footnote_id(id: &str) -> String {
-    id.trim()
-        .split_whitespace()
+    id.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .to_ascii_lowercase()
@@ -765,8 +772,8 @@ where
             .map(|m| m.as_str())
             .unwrap_or("");
         let line_after_quote = &line[quote_prefix.len()..];
-        let line_prefix_after_quote =
-            &content[line_start + quote_prefix.len()..start_offset.max(line_start + quote_prefix.len())];
+        let line_prefix_after_quote = &content
+            [line_start + quote_prefix.len()..start_offset.max(line_start + quote_prefix.len())];
         let list_marker_len = list_re
             .captures(line_after_quote)
             .and_then(|c| c.get(1))
@@ -832,7 +839,7 @@ where
         replacements.push((replacement_start, replacement_end, replacement_text));
     }
 
-    replacements.sort_by(|a, b| b.0.cmp(&a.0));
+    replacements.sort_by_key(|b| std::cmp::Reverse(b.0));
     let mut result = content.to_string();
     for (start, end, text) in replacements {
         result.replace_range(start..end, &text);
