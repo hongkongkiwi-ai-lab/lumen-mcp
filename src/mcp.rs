@@ -84,7 +84,10 @@ async fn handle_single(config: &Config, req: &Value) -> Option<Value> {
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             let mut client = LumenClient::new(config.clone());
             match call_tool(&mut client, name, &args).await {
                 Ok(data) => Ok(json!({
@@ -180,12 +183,28 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
         "list_notes" => {
             let boot = client.bootstrap().await?;
             let folder_id = args.get("folder_id").and_then(Value::as_str);
-            let tag = args.get("tag").and_then(Value::as_str).map(|s| s.trim_start_matches('#').to_lowercase());
+            let tag = args
+                .get("tag")
+                .and_then(Value::as_str)
+                .map(|s| s.trim_start_matches('#').to_lowercase());
             let pinned = args.get("pinned").and_then(Value::as_bool);
-            let include_trashed = args.get("include_trashed").and_then(Value::as_bool).unwrap_or(false);
-            let only_trashed = args.get("only_trashed").and_then(Value::as_bool).unwrap_or(false);
-            let sort = args.get("sort").and_then(Value::as_str).unwrap_or("updated_desc");
-            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50).min(500) as usize;
+            let include_trashed = args
+                .get("include_trashed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let only_trashed = args
+                .get("only_trashed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let sort = args
+                .get("sort")
+                .and_then(Value::as_str)
+                .unwrap_or("updated_desc");
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(50)
+                .min(500) as usize;
             let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
 
             let folder_map = folder_paths(&boot.folders);
@@ -194,13 +213,17 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                 .iter()
                 .filter(|n| {
                     if only_trashed {
-                        if n.deleted_at.is_none() { return false; }
+                        if n.deleted_at.is_none() {
+                            return false;
+                        }
                     } else if !include_trashed && n.deleted_at.is_some() {
                         return false;
                     }
                     if let Some(fid) = folder_id {
                         if fid == "root" || fid.is_empty() {
-                            if n.folder_id.is_some() { return false; }
+                            if n.folder_id.is_some() {
+                                return false;
+                            }
                         } else if n.folder_id.as_deref() != Some(fid) {
                             return false;
                         }
@@ -211,7 +234,9 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                         }
                     }
                     if let Some(p) = pinned {
-                        if n.pinned != p { return false; }
+                        if n.pinned != p {
+                            return false;
+                        }
                     }
                     true
                 })
@@ -229,13 +254,34 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
             Ok(json!({ "total": total, "offset": offset, "limit": limit, "notes": page }))
         }
         "search_notes" => {
-            let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
-            let tag = args.get("tag").and_then(Value::as_str).map(|s| s.trim_start_matches('#').to_lowercase());
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+            let tag = args
+                .get("tag")
+                .and_then(Value::as_str)
+                .map(|s| s.trim_start_matches('#').to_lowercase());
             let folder_id = args.get("folder_id").and_then(Value::as_str);
-            let include_trashed = args.get("include_trashed").and_then(Value::as_bool).unwrap_or(false);
-            let search_content = args.get("search_content").and_then(Value::as_bool).unwrap_or(true);
-            let include_content = args.get("include_content").and_then(Value::as_bool).unwrap_or(false);
-            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(30).min(200) as usize;
+            let include_trashed = args
+                .get("include_trashed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let search_content = args
+                .get("search_content")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let include_content = args
+                .get("include_content")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(30)
+                .min(200) as usize;
 
             let boot = client.bootstrap().await?;
             let folder_map = folder_paths(&boot.folders);
@@ -243,12 +289,18 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                 .notes
                 .iter()
                 .filter(|n| {
-                    if !include_trashed && n.deleted_at.is_some() { return false; }
+                    if !include_trashed && n.deleted_at.is_some() {
+                        return false;
+                    }
                     if let Some(fid) = folder_id {
-                        if n.folder_id.as_deref() != Some(fid) { return false; }
+                        if n.folder_id.as_deref() != Some(fid) {
+                            return false;
+                        }
                     }
                     if let Some(t) = tag.as_deref() {
-                        if !n.tags.iter().any(|nt| nt.to_lowercase() == t) { return false; }
+                        if !n.tags.iter().any(|nt| nt.to_lowercase() == t) {
+                            return false;
+                        }
                     }
                     true
                 })
@@ -293,7 +345,11 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                         || n.excerpt.to_lowercase().contains(&query)
                         || n.tags.iter().any(|t| t.to_lowercase().contains(&query));
                     if hit {
-                        results.push(note_meta_view(n, &folder_map, &client.config.normalized_url()));
+                        results.push(note_meta_view(
+                            n,
+                            &folder_map,
+                            &client.config.normalized_url(),
+                        ));
                         if results.len() >= limit {
                             break;
                         }
@@ -352,11 +408,17 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
         }
         "update_note" => {
             let id = req_str(args, "id")?;
-            let mode = args.get("mode").and_then(Value::as_str).unwrap_or("replace");
+            let mode = args
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("replace");
             let incoming_content = args.get("content").and_then(Value::as_str);
             let find = args.get("find").and_then(Value::as_str);
             let replace = args.get("replace").and_then(Value::as_str);
-            let replace_all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+            let replace_all = args
+                .get("replace_all")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let title = args.get("title").and_then(Value::as_str);
             let tags_opt = args.get("tags").map(|_| str_array(args, "tags"));
             let folder_opt = args.get("folder_id").map(|v| v.as_str());
@@ -369,7 +431,8 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                     let existing = client.get_note(id).await?;
                     let next = match mode {
                         "append" => {
-                            let c = incoming_content.ok_or_else(|| "mode 'append' requires content".to_string())?;
+                            let c = incoming_content
+                                .ok_or_else(|| "mode 'append' requires content".to_string())?;
                             if existing.content.is_empty() {
                                 c.to_string()
                             } else {
@@ -377,7 +440,8 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                             }
                         }
                         "prepend" => {
-                            let c = incoming_content.ok_or_else(|| "mode 'prepend' requires content".to_string())?;
+                            let c = incoming_content
+                                .ok_or_else(|| "mode 'prepend' requires content".to_string())?;
                             if existing.content.is_empty() {
                                 c.to_string()
                             } else {
@@ -386,7 +450,8 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                         }
                         _ => {
                             let f = find.ok_or_else(|| "mode 'patch' requires find".to_string())?;
-                            let r = replace.ok_or_else(|| "mode 'patch' requires replace".to_string())?;
+                            let r = replace
+                                .ok_or_else(|| "mode 'patch' requires replace".to_string())?;
                             if !existing.content.contains(f) {
                                 return Err(format!("Text not found in note '{id}'"));
                             }
@@ -399,7 +464,11 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                     };
                     (Some(next), base_version.or(Some(existing.version)))
                 }
-                other => return Err(format!("Unknown mode '{other}' (expected replace|append|prepend|patch)")),
+                other => {
+                    return Err(format!(
+                        "Unknown mode '{other}' (expected replace|append|prepend|patch)"
+                    ))
+                }
             };
 
             let meta = client
@@ -508,12 +577,18 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
             client.delete_folder(id).await
         }
         "list_tags" => {
-            let include_trashed = args.get("include_trashed").and_then(Value::as_bool).unwrap_or(false);
+            let include_trashed = args
+                .get("include_trashed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let boot = client.bootstrap().await?;
             Ok(json!({ "tags": compute_tags(&boot.notes, include_trashed) }))
         }
         "rename_or_delete_tag" => {
-            let old_tag = req_str(args, "old_tag")?.trim().trim_start_matches('#').to_lowercase();
+            let old_tag = req_str(args, "old_tag")?
+                .trim()
+                .trim_start_matches('#')
+                .to_lowercase();
             let new_tag = args
                 .get("new_tag")
                 .and_then(Value::as_str)
@@ -536,7 +611,15 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                         .collect();
                     next_tags = clean_tags(&next_tags);
                     client
-                        .update_note_patch(&n.id, None, None, Some(&next_tags), None, None, Some(n.version))
+                        .update_note_patch(
+                            &n.id,
+                            None,
+                            None,
+                            Some(&next_tags),
+                            None,
+                            None,
+                            Some(n.version),
+                        )
                         .await?;
                     updated.push(n.id.clone());
                 }
@@ -550,7 +633,12 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
         }
         "search_tasks" => {
             let completed = args.get("completed").and_then(Value::as_bool);
-            let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
             let note_id = args.get("note_id").and_then(Value::as_str);
             let boot = client.bootstrap().await?;
             let ids: Vec<String> = boot
@@ -570,7 +658,9 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
             for n in notes {
                 for t in parse_tasks(&n.content) {
                     if let Some(done) = completed {
-                        if t.completed != done { continue; }
+                        if t.completed != done {
+                            continue;
+                        }
                     }
                     if !query.is_empty() && !t.text.to_lowercase().contains(&query) {
                         continue;
@@ -594,14 +684,19 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
             let next_content = match action {
                 "add" => {
                     let text = req_str(args, "text")?;
-                    let completed = args.get("completed").and_then(Value::as_bool).unwrap_or(false);
+                    let completed = args
+                        .get("completed")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     let section = args.get("section").and_then(Value::as_str);
                     append_task(&note.content, text, completed, section)
                 }
                 "toggle" | "complete" | "reopen" | "edit" | "delete" => {
                     let tasks = parse_tasks(&note.content);
                     let task = if let Some(idx) = args.get("task_index").and_then(Value::as_u64) {
-                        tasks.get(idx as usize).ok_or_else(|| format!("task_index {idx} out of range"))?
+                        tasks
+                            .get(idx as usize)
+                            .ok_or_else(|| format!("task_index {idx} out of range"))?
                     } else if let Some(mt) = args.get("match_text").and_then(Value::as_str) {
                         let needle = mt.to_lowercase();
                         tasks
@@ -612,7 +707,9 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                         return Err("Specify task_index or match_text".to_string());
                     };
                     match action {
-                        "toggle" => update_task_line(&note.content, task.line, Some(!task.completed), None)?,
+                        "toggle" => {
+                            update_task_line(&note.content, task.line, Some(!task.completed), None)?
+                        }
                         "complete" => update_task_line(&note.content, task.line, Some(true), None)?,
                         "reopen" => update_task_line(&note.content, task.line, Some(false), None)?,
                         "edit" => {
@@ -626,7 +723,15 @@ async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result
                 other => return Err(format!("Unknown action '{other}'")),
             };
             let meta = client
-                .update_note_patch(note_id, None, Some(&next_content), None, None, None, Some(note.version))
+                .update_note_patch(
+                    note_id,
+                    None,
+                    Some(&next_content),
+                    None,
+                    None,
+                    None,
+                    Some(note.version),
+                )
                 .await?;
             Ok(json!({
                 "note_id": note_id,
@@ -675,14 +780,17 @@ fn str_array(args: &Value, key: &str) -> Vec<String> {
 }
 
 fn folder_paths(folders: &[DecryptedFolder]) -> HashMap<String, String> {
-    let by_id: HashMap<&str, &DecryptedFolder> = folders.iter().map(|f| (f.id.as_str(), f)).collect();
+    let by_id: HashMap<&str, &DecryptedFolder> =
+        folders.iter().map(|f| (f.id.as_str(), f)).collect();
     let mut out = HashMap::new();
     for f in folders {
         let mut parts = vec![f.name.as_str()];
         let mut cur = f.parent_id.as_deref();
         let mut depth = 0;
         while let Some(pid) = cur {
-            if depth > 32 { break; }
+            if depth > 32 {
+                break;
+            }
             if let Some(parent) = by_id.get(pid) {
                 parts.push(parent.name.as_str());
                 cur = parent.parent_id.as_deref();
@@ -754,7 +862,11 @@ fn sort_notes(notes: &mut [&DecryptedNoteMeta], sort: &str) {
     });
 }
 
-fn note_meta_view(n: &DecryptedNoteMeta, folder_map: &HashMap<String, String>, base_url: &str) -> Value {
+fn note_meta_view(
+    n: &DecryptedNoteMeta,
+    folder_map: &HashMap<String, String>,
+    base_url: &str,
+) -> Value {
     json!({
         "id": n.id,
         "url": format!("{base_url}/note/{}", n.id),

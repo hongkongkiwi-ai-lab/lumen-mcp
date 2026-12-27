@@ -423,7 +423,10 @@ pub fn parse_timestamp_ms(val: &str) -> Option<i64> {
         return Some(dt.timestamp_millis());
     }
     if let Ok(d) = NaiveDate::parse_from_str(val, "%Y-%m-%d") {
-        return Some(Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0)?).timestamp_millis());
+        return Some(
+            Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0)?)
+                .timestamp_millis(),
+        );
     }
     None
 }

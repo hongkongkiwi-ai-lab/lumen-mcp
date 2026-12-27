@@ -98,7 +98,10 @@ pub trait VaultBackend: Send + Sync {
 
     async fn write_note_file(&self, options: WriteNoteOptions) -> Result<WriteNoteResult, String>;
 
-    async fn delete_note_file(&self, options: DeleteNoteOptions) -> Result<DeleteNoteResult, String>;
+    async fn delete_note_file(
+        &self,
+        options: DeleteNoteOptions,
+    ) -> Result<DeleteNoteResult, String>;
 
     async fn commit_changes(
         &self,

@@ -21,11 +21,7 @@ pub fn new_id(len: usize) -> Result<String, String> {
 pub fn clean_title(raw: &str) -> String {
     static WS: OnceLock<Regex> = OnceLock::new();
     let re = WS.get_or_init(|| Regex::new(r"[\r\n\t]+").unwrap());
-    re.replace_all(raw, " ")
-        .trim()
-        .chars()
-        .take(300)
-        .collect()
+    re.replace_all(raw, " ").trim().chars().take(300).collect()
 }
 
 pub fn clean_tags(tags: &[String]) -> Vec<String> {
@@ -33,10 +29,7 @@ pub fn clean_tags(tags: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for raw in tags {
         let mut t = raw.trim().trim_start_matches('#').to_lowercase();
-        t = t
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join("-");
+        t = t.split_whitespace().collect::<Vec<_>>().join("-");
         let t = t.trim_matches('-').chars().take(48).collect::<String>();
         if !t.is_empty() && seen.insert(t.clone()) {
             out.push(t);
@@ -60,11 +53,9 @@ pub fn strip_fenced_and_inline_code(md: &str) -> String {
 pub fn make_links(md: &str) -> Value {
     static NOTE_LINK_RE: OnceLock<Regex> = OnceLock::new();
     static WIKI_RE: OnceLock<Regex> = OnceLock::new();
-    let note_re =
-        NOTE_LINK_RE.get_or_init(|| Regex::new(r"/note/([A-Za-z0-9_-]{6,64})").unwrap());
-    let wiki_re = WIKI_RE.get_or_init(|| {
-        Regex::new(r"\[\[([^\]|#\n]{1,300})(?:[#|][^\]\n]*)?\]\]").unwrap()
-    });
+    let note_re = NOTE_LINK_RE.get_or_init(|| Regex::new(r"/note/([A-Za-z0-9_-]{6,64})").unwrap());
+    let wiki_re =
+        WIKI_RE.get_or_init(|| Regex::new(r"\[\[([^\]|#\n]{1,300})(?:[#|][^\]\n]*)?\]\]").unwrap());
 
     let prose = strip_fenced_and_inline_code(md);
     let mut ids = BTreeSet::new();
@@ -105,7 +96,9 @@ pub fn make_excerpt(md: &str) -> String {
     static WS_RE: OnceLock<Regex> = OnceLock::new();
     let img_re = IMG_RE.get_or_init(|| Regex::new(r"!\[[^\]]*\]\([^)]*\)").unwrap());
     let link_re = LINK_RE.get_or_init(|| Regex::new(r"\[([^\]]+)\]\([^)]*\)").unwrap());
-    let head_re = HEAD_RE.get_or_init(|| Regex::new(r"(?m)^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+)").unwrap());
+    let head_re = HEAD_RE.get_or_init(|| {
+        Regex::new(r"(?m)^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+)").unwrap()
+    });
     let ws_re = WS_RE.get_or_init(|| Regex::new(r"\s+").unwrap());
 
     let slice: String = md.chars().take(6000).collect();
@@ -113,7 +106,11 @@ pub fn make_excerpt(md: &str) -> String {
     let s = img_re.replace_all(&s, "");
     let s = link_re.replace_all(&s, "$1");
     let s = head_re.replace_all(&s, "");
-    let s = s.replace("**", "").replace("__", "").replace('*', "").replace("~~", "");
+    let s = s
+        .replace("**", "")
+        .replace("__", "")
+        .replace('*', "")
+        .replace("~~", "");
     let s = ws_re.replace_all(&s, " ");
     let trimmed = s.trim();
     let mut out = String::new();
@@ -128,9 +125,16 @@ pub fn make_info(md: &str) -> String {
     static MERMAID_RE: OnceLock<Regex> = OnceLock::new();
     static DRAWING_RE: OnceLock<Regex> = OnceLock::new();
     static THUMB_RE: OnceLock<Regex> = OnceLock::new();
-    let task_re = TASK_RE.get_or_init(|| Regex::new(r"(?m)^(?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\][ \t]+(.+)$").unwrap());
-    let mermaid_re = MERMAID_RE.get_or_init(|| Regex::new(r"(?mi)^[ \t]*(?:```+|~~~+)[ \t]*mermaid(?:\s|$)").unwrap());
-    let drawing_re = DRAWING_RE.get_or_init(|| Regex::new(r"/api/drawings/[A-Za-z0-9_-]+\.svg").unwrap());
+    let task_re = TASK_RE.get_or_init(|| {
+        Regex::new(
+            r"(?m)^(?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\][ \t]+(.+)$",
+        )
+        .unwrap()
+    });
+    let mermaid_re = MERMAID_RE
+        .get_or_init(|| Regex::new(r"(?mi)^[ \t]*(?:```+|~~~+)[ \t]*mermaid(?:\s|$)").unwrap());
+    let drawing_re =
+        DRAWING_RE.get_or_init(|| Regex::new(r"/api/drawings/[A-Za-z0-9_-]+\.svg").unwrap());
     let thumb_re = THUMB_RE.get_or_init(|| Regex::new(r"!\[[^\[\]]*\]\((/api/(?:files/[A-Za-z0-9_-]+(?:/[^\s)/]*)?|drawings/[A-Za-z0-9_-]+\.svg))\)").unwrap());
 
     let mut obj = serde_json::Map::new();
@@ -200,18 +204,33 @@ pub fn parse_tasks(md: &str) -> Vec<TaskItem> {
     for (line_idx, line) in md.lines().enumerate() {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") {
-            in_fence = if in_fence == Some('`') { None } else if in_fence.is_none() { Some('`') } else { in_fence };
+            in_fence = if in_fence == Some('`') {
+                None
+            } else if in_fence.is_none() {
+                Some('`')
+            } else {
+                in_fence
+            };
             continue;
         }
         if trimmed.starts_with("~~~") {
-            in_fence = if in_fence == Some('~') { None } else if in_fence.is_none() { Some('~') } else { in_fence };
+            in_fence = if in_fence == Some('~') {
+                None
+            } else if in_fence.is_none() {
+                Some('~')
+            } else {
+                in_fence
+            };
             continue;
         }
         if in_fence.is_some() {
             continue;
         }
         if let Some(cap) = re.captures(line) {
-            let text = cap.get(3).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+            let text = cap
+                .get(3)
+                .map(|m| m.as_str().trim().to_string())
+                .unwrap_or_default();
             if !text.is_empty() {
                 let completed = cap.get(2).map(|m| m.as_str()) != Some(" ");
                 tasks.push(TaskItem {
@@ -235,8 +254,10 @@ pub fn update_task_line(
 ) -> Result<String, String> {
     static TASK_LINE_RE: OnceLock<Regex> = OnceLock::new();
     let re = TASK_LINE_RE.get_or_init(|| {
-        Regex::new(r"^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\](?:[ \t]+(.*))?$")
-            .unwrap()
+        Regex::new(
+            r"^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\](?:[ \t]+(.*))?$",
+        )
+        .unwrap()
     });
 
     let mut lines: Vec<String> = md.split('\n').map(|s| s.to_string()).collect();

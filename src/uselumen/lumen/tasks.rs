@@ -9,8 +9,8 @@ pub fn get_task_date(links: &[String], text: &str) -> Option<String> {
         return None;
     }
     static STARTS_WITH_DATE_RE: OnceLock<Regex> = OnceLock::new();
-    let re = STARTS_WITH_DATE_RE
-        .get_or_init(|| Regex::new(r"^\s*\[\[\d{4}-\d{2}-\d{2}\]\]").unwrap());
+    let re =
+        STARTS_WITH_DATE_RE.get_or_init(|| Regex::new(r"^\s*\[\[\d{4}-\d{2}-\d{2}\]\]").unwrap());
     if re.is_match(text) {
         Some(date_links[0].clone())
     } else {
@@ -104,8 +104,8 @@ pub fn schedule_task(content: &str, task: &Task, date: Option<&str>) -> String {
         return content.to_string();
     }
     static STARTS_WITH_DATE_RE: OnceLock<Regex> = OnceLock::new();
-    let re = STARTS_WITH_DATE_RE
-        .get_or_init(|| Regex::new(r"^\s*\[\[\d{4}-\d{2}-\d{2}\]\]").unwrap());
+    let re =
+        STARTS_WITH_DATE_RE.get_or_init(|| Regex::new(r"^\s*\[\[\d{4}-\d{2}-\d{2}\]\]").unwrap());
     let starts_with_date = re.is_match(&task.text);
 
     let new_text = if let Some(existing_date) = &task.date {
@@ -234,9 +234,7 @@ pub fn format_task_line(
 pub fn append_task_to_content(content: &str, task_line: &str, section: Option<&str>) -> String {
     let normalized = content.replace("\r\n", "\n");
     let Some(section_name) = section.map(str::trim).filter(|s| !s.is_empty()) else {
-        let sep = if normalized.is_empty() {
-            ""
-        } else if normalized.ends_with('\n') {
+        let sep = if normalized.is_empty() || normalized.ends_with('\n') {
             ""
         } else {
             "\n"
@@ -244,7 +242,10 @@ pub fn append_task_to_content(content: &str, task_line: &str, section: Option<&s
         return format!("{normalized}{sep}{task_line}\n");
     };
 
-    let target_heading = section_name.trim_start_matches('#').trim().to_ascii_lowercase();
+    let target_heading = section_name
+        .trim_start_matches('#')
+        .trim()
+        .to_ascii_lowercase();
     let lines: Vec<&str> = normalized.split('\n').collect();
     static HEADING_RE: OnceLock<Regex> = OnceLock::new();
     let heading_re = HEADING_RE.get_or_init(|| Regex::new(r"^(#+)\s+(.*)$").unwrap());
@@ -264,9 +265,7 @@ pub fn append_task_to_content(content: &str, task_line: &str, section: Option<&s
     }
 
     let Some(sec_idx) = section_index else {
-        let sep = if normalized.is_empty() {
-            ""
-        } else if normalized.ends_with("\n\n") {
+        let sep = if normalized.is_empty() || normalized.ends_with("\n\n") {
             ""
         } else if normalized.ends_with('\n') {
             "\n"
