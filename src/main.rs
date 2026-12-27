@@ -21,29 +21,37 @@ mod cli {
         about = "Lumen E2EE Notes MCP server (stdio + Streamable HTTP)"
     )]
     struct Cli {
-        #[arg(long, env = "LUMEN_URL", default_value = DEFAULT_LUMEN_URL)]
+        #[arg(long, global = true, env = "LUMEN_URL", default_value = DEFAULT_LUMEN_URL)]
         lumen_url: String,
 
-        #[arg(long, env = "LUMEN_RECOVERY_KEY")]
+        #[arg(long, global = true, env = "LUMEN_RECOVERY_KEY")]
         recovery_key: Option<String>,
 
-        #[arg(long, env = "LUMEN_PASSPHRASE")]
+        #[arg(long, global = true, env = "LUMEN_PASSPHRASE")]
         passphrase: Option<String>,
 
-        #[arg(long, env = "MCP_API_KEY")]
+        #[arg(long = "api-key", alias = "mcp-api-key", global = true, env = "MCP_API_KEY")]
         mcp_api_key: Option<String>,
 
-        #[arg(long, env = "CF_ACCESS_CLIENT_ID")]
+        #[arg(long, global = true, env = "CF_ACCESS_CLIENT_ID")]
         cf_access_client_id: Option<String>,
 
-        #[arg(long, env = "CF_ACCESS_CLIENT_SECRET")]
+        #[arg(long, global = true, env = "CF_ACCESS_CLIENT_SECRET")]
         cf_access_client_secret: Option<String>,
 
-        #[arg(long, env = "CF_ACCESS_JWT")]
+        #[arg(long, global = true, env = "CF_ACCESS_JWT")]
         cf_access_jwt: Option<String>,
 
-        #[arg(long, env = "CF_AUTHORIZATION")]
+        #[arg(long, global = true, env = "CF_AUTHORIZATION")]
         cf_authorization: Option<String>,
+
+        /// Outbound proxy URL (http/https/socks4/socks4a/socks5/socks5h); overrides all proxy env vars
+        #[arg(long, global = true, value_name = "URL")]
+        proxy: Option<String>,
+
+        /// Comma-separated host/CIDR list bypassing proxy; overrides NO_PROXY/no_proxy env vars
+        #[arg(long, global = true, value_name = "LIST")]
+        no_proxy: Option<String>,
 
         #[command(subcommand)]
         command: Option<Commands>,
@@ -55,14 +63,24 @@ mod cli {
         Stdio,
         /// Run MCP server over Streamable HTTP
         Http {
-            /// Socket address to bind
-            #[arg(long, env = "BIND", default_value = "127.0.0.1:8788")]
-            bind: String,
+            /// Host/interface to bind (ignored if --bind / BIND is set)
+            #[arg(long, env = "HOST", default_value = "127.0.0.1")]
+            host: String,
+
+            /// Port to listen on (ignored if --bind / BIND is set)
+            #[arg(long, env = "PORT", default_value_t = 8788)]
+            port: u16,
+
+            /// Explicit socket address to bind (e.g. 127.0.0.1:8788); overrides --host/--port
+            #[arg(long, env = "BIND")]
+            bind: Option<String>,
         },
     }
 
     pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         let cli = Cli::parse();
+        lumen_mcp::proxy::set_cli_overrides(cli.proxy, cli.no_proxy);
+
         let config = Config {
             lumen_url: cli.lumen_url,
             recovery_key: cli.recovery_key,
@@ -76,7 +94,15 @@ mod cli {
 
         match cli.command.unwrap_or(Commands::Stdio) {
             Commands::Stdio => run_stdio(config).await?,
-            Commands::Http { bind } => run_http(config, &bind).await?,
+            Commands::Http { host, port, bind } => {
+                let addr = bind
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("{host}:{port}"));
+                run_http(config, &addr).await?;
+            }
         }
         Ok(())
     }

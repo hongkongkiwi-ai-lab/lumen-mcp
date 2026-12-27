@@ -1,0 +1,6 @@
+target/
+build/
+.git/
+.wrangler/
+.dev.vars
+*.log

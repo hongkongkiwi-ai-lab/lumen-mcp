@@ -304,7 +304,13 @@ pub fn append_task(md: &str, text: &str, completed: bool, section: Option<&str>)
             lines.insert(insert_at, task_line);
             return lines.join("\n");
         }
-        let sep = if md.is_empty() { "" } else if md.ends_with("\n\n") { "" } else if md.ends_with('\n') { "\n" } else { "\n\n" };
+        let sep = if md.is_empty() || md.ends_with("\n\n") {
+            ""
+        } else if md.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
         return format!("{md}{sep}## {sec}\n{task_line}");
     }
 
