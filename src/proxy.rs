@@ -124,6 +124,12 @@ where
     }
 }
 
+/// Returns `true` if `val` is a sentinel requesting a direct connection
+/// (`"direct"` or `"none"`, case-insensitive), bypassing all proxy env vars.
+pub fn is_direct_proxy(val: &str) -> bool {
+    matches!(val.trim().to_ascii_lowercase().as_str(), "direct" | "none")
+}
+
 /// Redact `user:pass@` credentials from a proxy URL before logging or returning errors.
 pub fn redact_proxy_url(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -179,7 +185,11 @@ impl ProxyConfig {
 
         if let Some(explicit) = cli_proxy {
             return Self {
-                explicit_all: Some(explicit),
+                explicit_all: if is_direct_proxy(&explicit) {
+                    None
+                } else {
+                    Some(explicit)
+                },
                 http_proxy: None,
                 https_proxy: None,
                 all_proxy: None,
@@ -191,7 +201,11 @@ impl ProxyConfig {
 
         if let Some(mcp_proxy) = env_first(&["MCP_PROXY", "UPSTREAM_PROXY_URL"], &lookup) {
             return Self {
-                explicit_all: Some(mcp_proxy),
+                explicit_all: if is_direct_proxy(&mcp_proxy) {
+                    None
+                } else {
+                    Some(mcp_proxy)
+                },
                 http_proxy: None,
                 https_proxy: None,
                 all_proxy: None,
@@ -229,14 +243,14 @@ impl ProxyConfig {
             .as_deref()
             .and_then(reqwest::NoProxy::from_string);
 
-        if let Some(url) = &self.explicit_all {
+        if let Some(url) = self.explicit_all.as_deref().filter(|u| !is_direct_proxy(u)) {
             let mut proxy = reqwest::Proxy::all(url)
                 .map_err(|e| format!("Invalid proxy {}: {e}", redact_proxy_url(url)))?;
             if let Some(np) = no_proxy.clone() {
                 proxy = proxy.no_proxy(Some(np));
             }
             builder = builder.proxy(proxy);
-        } else {
+        } else if self.explicit_all.is_none() {
             if let Some(url) = &self.https_proxy {
                 let mut proxy = reqwest::Proxy::https(url)
                     .map_err(|e| format!("Invalid HTTPS_PROXY {}: {e}", redact_proxy_url(url)))?;
@@ -434,5 +448,67 @@ mod tests {
             captured.starts_with("GET http://example.test/hello HTTP/1.1"),
             "expected proxy request line, got: {captured}"
         );
+    }
+
+    #[test]
+    fn is_direct_proxy_matches_direct_and_none_case_insensitively() {
+        for val in ["direct", "DIRECT", " Direct ", "none", "NONE", " None "] {
+            assert!(is_direct_proxy(val), "expected direct for {val:?}");
+        }
+        for val in [
+            "",
+            "   ",
+            "http://127.0.0.1:8080",
+            "socks5://127.0.0.1:1080",
+        ] {
+            assert!(!is_direct_proxy(val), "expected non-direct for {val:?}");
+        }
+    }
+
+    #[test]
+    fn cli_direct_and_none_bypass_all_env_proxies() {
+        let env = env_map(&[
+            ("HTTP_PROXY", "http://127.0.0.1:8080"),
+            ("HTTPS_PROXY", "http://127.0.0.1:8081"),
+            ("ALL_PROXY", "http://127.0.0.1:8082"),
+            ("SOCKS_PROXY", "socks5://127.0.0.1:1080"),
+        ]);
+
+        for sentinel in ["direct", "DIRECT", "none", "None"] {
+            let cfg =
+                ProxyConfig::from_sources(Some(sentinel.into()), None, |k| env.get(k).cloned());
+            assert!(cfg.explicit_all.is_none());
+            assert!(cfg.http_proxy.is_none());
+            assert!(cfg.https_proxy.is_none());
+            assert!(cfg.all_proxy.is_none());
+            assert!(cfg.socks_proxy.is_none());
+            assert!(
+                cfg.apply(reqwest::Client::builder()).is_ok(),
+                "expected apply to succeed for CLI --proxy {sentinel}"
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_proxy_direct_and_none_bypass_all_env_proxies() {
+        for sentinel in ["direct", "DIRECT", "none", "None"] {
+            let env = env_map(&[
+                ("MCP_PROXY", sentinel),
+                ("HTTP_PROXY", "http://127.0.0.1:8080"),
+                ("HTTPS_PROXY", "http://127.0.0.1:8081"),
+                ("ALL_PROXY", "http://127.0.0.1:8082"),
+                ("SOCKS_PROXY", "socks5://127.0.0.1:1080"),
+            ]);
+            let cfg = ProxyConfig::from_sources(None, None, |k| env.get(k).cloned());
+            assert!(cfg.explicit_all.is_none());
+            assert!(cfg.http_proxy.is_none());
+            assert!(cfg.https_proxy.is_none());
+            assert!(cfg.all_proxy.is_none());
+            assert!(cfg.socks_proxy.is_none());
+            assert!(
+                cfg.apply(reqwest::Client::builder()).is_ok(),
+                "expected apply to succeed for MCP_PROXY={sentinel}"
+            );
+        }
     }
 }
