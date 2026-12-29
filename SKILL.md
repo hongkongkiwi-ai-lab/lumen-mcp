@@ -24,7 +24,15 @@ cargo build --release
 
 ## CLI & Backend Selection
 
-Invoke `lumen-mcp` directly (or `lumen-mcp stdio`). It speaks newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (logs go to `stderr`).
+Invoke `lumen-mcp` directly (or `lumen-mcp stdio`) to run the MCP server over `stdin`/`stdout` (newline-delimited JSON-RPC 2.0; logs go to `stderr`), or use the direct CLI subcommands:
+
+```bash
+lumen-mcp                                                        # stdio MCP server (default)
+lumen-mcp --backend e2ee tools [--json]                          # list all 25 E2EE tools (or JSON schemas)
+lumen-mcp --backend uselumen tools [--json]                      # list all 23 GitHub vault tools
+lumen-mcp --backend e2ee call list_notes --args '{"limit":10}'   # call a single tool directly
+lumen-mcp --backend uselumen call vault_stats --args '{}'        # call a GitHub vault tool directly
+```
 
 `--backend` / `LUMEN_BACKEND` accepts:
 - `auto` *(default)*: Picks `uselumen` if `GITHUB_TOKEN` + `GITHUB_REPO` are set, `e2ee` if `LUMEN_RECOVERY_KEY` or `LUMEN_PASSPHRASE` is set, or exits with an ambiguity error if both credential sets are present.
