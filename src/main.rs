@@ -4,7 +4,8 @@ use lumen_mcp::config::{
     non_empty, resolve_backend, BackendChoice, Config, ResolvedBackend, DEFAULT_LUMEN_URL,
 };
 use lumen_mcp::mcp::{
-    handle_jsonrpc_with_client, read_bounded_line, BoundedReadError, MAX_STDIO_LINE_BYTES,
+    call_tool as call_e2ee_tool, handle_jsonrpc_with_client, read_bounded_line,
+    tool_definitions as e2ee_tool_definitions, BoundedReadError, MAX_STDIO_LINE_BYTES,
 };
 use lumen_mcp::uselumen::config::VaultConfig;
 use lumen_mcp::uselumen::mcp::server::LumenMcpServer;
@@ -92,6 +93,35 @@ struct Cli {
 enum Commands {
     /// Run MCP server over stdio (default)
     Stdio,
+    /// List available MCP tools for the selected backend
+    Tools {
+        /// Output full MCP tool JSON schemas
+        #[arg(long)]
+        json: bool,
+    },
+    /// Invoke a single MCP tool directly from the CLI
+    Call {
+        /// Tool name (see `lumen-mcp tools`)
+        tool: String,
+        /// Tool arguments as a JSON object
+        #[arg(long, default_value = "{}")]
+        args: String,
+    },
+}
+
+fn print_tools(defs: Value, as_json: bool) {
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&defs).unwrap_or_default()
+        );
+    } else if let Some(arr) = defs.as_array() {
+        for t in arr {
+            let name = t["name"].as_str().unwrap_or("");
+            let desc = t["description"].as_str().unwrap_or("");
+            println!("{name}\t{desc}");
+        }
+    }
 }
 
 async fn run_e2ee_stdio(config: Config) -> Result<(), Box<dyn std::error::Error>> {
@@ -156,7 +186,6 @@ async fn run_e2ee_stdio(config: Config) -> Result<(), Box<dyn std::error::Error>
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
-    let _ = cli.command; // Only Stdio (or None) exists; always runs stdio.
     lumen_mcp::proxy::set_cli_overrides(cli.proxy.clone(), cli.no_proxy.clone());
 
     let has_e2ee_creds =
@@ -165,6 +194,96 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         non_empty(&cli.github_token).is_some() && non_empty(&cli.github_repo).is_some();
 
     let backend = resolve_backend(cli.backend, has_e2ee_creds, has_github_creds)?;
+
+    match cli.command {
+        Some(Commands::Tools { json }) => {
+            let defs = match backend {
+                ResolvedBackend::E2ee => e2ee_tool_definitions(),
+                ResolvedBackend::Uselumen => {
+                    LumenMcpServer::<GitHubVaultClient>::tool_definitions()
+                }
+            };
+            print_tools(defs, json);
+            return Ok(());
+        }
+        Some(Commands::Call { tool, args }) => {
+            let parsed_args: Value =
+                serde_json::from_str(&args).map_err(|e| format!("Invalid --args JSON: {e}"))?;
+            if !parsed_args.is_object() {
+                return Err("--args must be a JSON object".into());
+            }
+            match backend {
+                ResolvedBackend::E2ee => {
+                    let lumen_url = non_empty(&cli.lumen_url)
+                        .unwrap_or(DEFAULT_LUMEN_URL)
+                        .to_string();
+                    let config = Config {
+                        lumen_url,
+                        recovery_key: cli.recovery_key,
+                        passphrase: cli.passphrase,
+                        cf_access_client_id: cli.cf_access_client_id,
+                        cf_access_client_secret: cli.cf_access_client_secret,
+                        cf_access_jwt: cli.cf_access_jwt,
+                        cf_authorization: cli.cf_authorization,
+                        upstream_proxy_url: None,
+                    };
+                    let mut client = LumenClient::try_new(config)
+                        .map_err(|e| format!("Failed to initialize E2EE client: {e}"))?;
+                    let result = call_e2ee_tool(&mut client, &tool, &parsed_args)
+                        .await
+                        .map_err(|e| format!("Tool {tool} failed: {e}"))?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&result).unwrap_or_default()
+                    );
+                    return Ok(());
+                }
+                ResolvedBackend::Uselumen => {
+                    let vault_config = VaultConfig::from_params(
+                        cli.github_token.as_deref(),
+                        cli.github_repo.as_deref(),
+                        &cli.github_branch,
+                        &cli.github_path_prefix,
+                        cli.lumen_url.as_deref(),
+                        cli.cache_ttl_seconds,
+                        None,
+                    )?;
+                    let vault =
+                        Arc::new(GitHubVaultClient::new(vault_config).map_err(|e| {
+                            format!("Failed to initialize GitHub vault client: {e}")
+                        })?);
+                    let server = LumenMcpServer::new(vault);
+                    let result = server.call_tool(&tool, &parsed_args).await;
+                    let is_error = result
+                        .get("isError")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if let Some(text) = result
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .and_then(|arr| arr.first())
+                        .and_then(|item| item.get("text"))
+                        .and_then(Value::as_str)
+                    {
+                        if is_error {
+                            return Err(text.to_string().into());
+                        }
+                        println!("{text}");
+                    } else {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&result).unwrap_or_default()
+                        );
+                        if is_error {
+                            return Err(format!("Tool {tool} returned an error").into());
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        None | Some(Commands::Stdio) => {}
+    }
 
     match backend {
         ResolvedBackend::E2ee => {

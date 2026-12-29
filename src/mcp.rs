@@ -301,7 +301,11 @@ async fn read_resource(client: &mut LumenClient, uri: &str) -> Result<Value, Str
     }
 }
 
-async fn call_tool(client: &mut LumenClient, name: &str, args: &Value) -> Result<Value, String> {
+pub async fn call_tool(
+    client: &mut LumenClient,
+    name: &str,
+    args: &Value,
+) -> Result<Value, String> {
     match name {
         "get_stats" => {
             let stats = client.get_stats().await?;
@@ -1020,7 +1024,7 @@ fn tool_annotations(read_only: bool, destructive: bool, idempotent: bool) -> Val
     })
 }
 
-fn tool_definitions() -> Value {
+pub fn tool_definitions() -> Value {
     let ro = tool_annotations(true, false, true);
     let create = tool_annotations(false, false, false);
     let soft_idem = tool_annotations(false, false, true);

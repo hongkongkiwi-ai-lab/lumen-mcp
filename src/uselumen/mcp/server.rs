@@ -580,7 +580,7 @@ impl<V: VaultBackend> LumenMcpServer<V> {
         })
     }
 
-    fn tool_definitions() -> Value {
+    pub fn tool_definitions() -> Value {
         let ro = Self::tool_annotations(true, false, true);
         let create = Self::tool_annotations(false, false, false);
         let upsert = Self::tool_annotations(false, false, true);

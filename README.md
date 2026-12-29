@@ -31,7 +31,14 @@ The compiled binary is at `target/release/lumen-mcp`.
 
 ## Configuration (CLI Flags & Environment Variables)
 
-You can invoke `lumen-mcp` directly (or `lumen-mcp stdio` for backwards compatibility).
+You can invoke `lumen-mcp` directly (or `lumen-mcp stdio`) to run the MCP server, or use the CLI subcommands `tools [--json]` and `call <tool> --args '<json>'` to list or invoke tools directly:
+
+```bash
+lumen-mcp --backend e2ee tools [--json]
+lumen-mcp --backend uselumen tools [--json]
+lumen-mcp --backend e2ee call list_notes --args '{"limit":10}'
+lumen-mcp --backend uselumen call vault_stats --args '{}'
+```
 
 ### Common Options
 
